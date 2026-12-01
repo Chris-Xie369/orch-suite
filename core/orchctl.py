@@ -12,7 +12,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from core import evidence, guard, ledger, router  # noqa: E402
+from core import board, evidence, guard, ledger, router, worktree  # noqa: E402
 
 
 def _print_json(data: Dict[str, Any]) -> None:
@@ -104,6 +104,38 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_route = sub.add_parser("route", help="Classify prompt intent into an orchestration mode")
     p_route.add_argument("--prompt", required=True)
+
+    p_board = sub.add_parser("board", help="Operate SQLite WAL shared message board")
+    p_board.add_argument(
+        "--action",
+        required=True,
+        choices=["register", "set-state", "post", "read", "list-workers", "check-stall"],
+    )
+    p_board.add_argument("--db", default=None, help="Path to board.sqlite (defaults to active run)")
+    p_board.add_argument("--run-id", default=None)
+    p_board.add_argument("--name", default="")
+    p_board.add_argument("--group", default="workers")
+    p_board.add_argument("--state", default="waiting")
+    p_board.add_argument("--detail", default="")
+    p_board.add_argument("--sender", default="coordinator")
+    p_board.add_argument("--recipient", default=None)
+    p_board.add_argument("--body", default="")
+    p_board.add_argument("--since-id", type=int, default=0)
+    p_board.add_argument("--timeout", type=float, default=300.0)
+
+    p_wt = sub.add_parser("worktree", help="Analyze dependencies, manage .parallel-lock.json and git worktrees")
+    p_wt.add_argument(
+        "--action",
+        required=True,
+        choices=["analyze", "lock", "create", "list", "remove"],
+    )
+    p_wt.add_argument("--files", nargs="*", default=[])
+    p_wt.add_argument("--fan-in", type=int, default=2)
+    p_wt.add_argument("--assignments-json", default="{}")
+    p_wt.add_argument("--shared-base", nargs="*", default=[])
+    p_wt.add_argument("--worker", default="")
+    p_wt.add_argument("--base-ref", default="HEAD")
+    p_wt.add_argument("--force", action="store_true")
 
     return parser
 
@@ -246,7 +278,58 @@ def main(argv: Optional[List[str]] = None) -> int:
             _print_json(router.classify_intent(args.prompt))
             return 0
 
-    except ledger.LedgerError as exc:
+        if args.command == "board":
+            if args.db:
+                db_path = Path(args.db)
+            else:
+                run_ledger = _require_ledger(ws, args.run_id)
+                db_path = run_ledger.run_dir / "board.sqlite"
+            mb = board.MessageBoard(db_path)
+            if args.action == "register":
+                _print_json(
+                    mb.register_worker(args.name, group_name=args.group, state=args.state, detail=args.detail)
+                )
+            elif args.action == "set-state":
+                _print_json(mb.set_worker_state(args.name, args.state, detail=args.detail))
+            elif args.action == "post":
+                _print_json(mb.post(args.sender, args.body, recipient=args.recipient))
+            elif args.action == "read":
+                msgs = mb.read(
+                    recipient=args.recipient or (args.name or None),
+                    group_name=args.group if args.group != "workers" else None,
+                    since_id=args.since_id,
+                )
+                _print_json({"messages": msgs})
+            elif args.action == "list-workers":
+                _print_json({"workers": mb.list_workers()})
+            elif args.action == "check-stall":
+                _print_json({"stalled": mb.detect_stalls(timeout_seconds=args.timeout)})
+            return 0
+
+        if args.command == "worktree":
+            ws_path = Path(ws)
+            if args.action == "analyze":
+                _print_json(
+                    worktree.analyze_dependencies(ws_path, args.files, fan_in_threshold=args.fan_in)
+                )
+            elif args.action == "lock":
+                assignments = json.loads(args.assignments_json)
+                _print_json(
+                    worktree.write_parallel_lock(
+                        ws_path, assignments, shared_base=args.shared_base
+                    )
+                )
+            elif args.action == "create":
+                _print_json(
+                    worktree.create_worktree(ws_path, args.worker, base_ref=args.base_ref)
+                )
+            elif args.action == "list":
+                _print_json({"worktrees": worktree.list_worktrees(ws_path)})
+            elif args.action == "remove":
+                _print_json(worktree.remove_worktree(ws_path, args.worker, force=args.force))
+            return 0
+
+    except (ledger.LedgerError, board.BoardError, worktree.WorktreeError) as exc:
         _print_json({"error": type(exc).__name__, "message": str(exc)})
         return 1
 

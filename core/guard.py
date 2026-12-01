@@ -15,7 +15,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from core import evidence, ledger  # noqa: E402
+from core import evidence, ledger, worktree  # noqa: E402
 
 SUPPORTED_HOSTS = ("antigravity", "claude-code", "codex", "hermes")
 SUPPORTED_EVENTS = (
@@ -225,6 +225,7 @@ def parse_host_payload(
         "error": error_text,
         "continuation_active": continuation_active,
         "prompt": prompt,
+        "worker_id": str(raw_payload.get("worker_id") or os.environ.get("ORCH_WORKER_ID") or "").strip(),
     }
 
 
@@ -243,6 +244,12 @@ def _is_mutating_tool(tool_name: str, command: str) -> bool:
     return False
 
 
+def _strip_dot_slash(value: str) -> str:
+    while value.startswith("./"):
+        value = value[2:]
+    return value
+
+
 def _normalize_rel_path(workspace_root: Path, raw_path: str) -> str:
     ws_resolved = workspace_root.resolve()
     candidate = Path(raw_path)
@@ -251,15 +258,15 @@ def _normalize_rel_path(workspace_root: Path, raw_path: str) -> str:
     else:
         resolved = (ws_resolved / candidate).resolve()
     try:
-        return resolved.relative_to(ws_resolved).as_posix().lstrip("./")
+        return _strip_dot_slash(resolved.relative_to(ws_resolved).as_posix())
     except ValueError:
         return resolved.as_posix()
 
 
 def _path_matches_any(rel_path: str, patterns: List[str]) -> bool:
-    norm = rel_path.lstrip("./")
+    norm = _strip_dot_slash(rel_path)
     for raw_pat in patterns:
-        pat = raw_pat.strip().lstrip("./")
+        pat = _strip_dot_slash(raw_pat.strip())
         if not pat:
             continue
         if norm == pat:
@@ -274,8 +281,20 @@ def _path_matches_any(rel_path: str, patterns: List[str]) -> bool:
 
 
 def _is_orch_internal_path(rel_path: str) -> bool:
-    norm = rel_path.lstrip("./")
+    norm = _strip_dot_slash(rel_path)
+    if norm.startswith(".orch/worktrees/"):
+        return False
     return norm == ".orch" or norm.startswith(".orch/")
+
+
+def _unwrap_worktree_rel_path(rel_path: str) -> str:
+    norm = _strip_dot_slash(rel_path)
+    prefix = ".orch/worktrees/"
+    if norm.startswith(prefix):
+        rest = norm[len(prefix) :]
+        if "/" in rest:
+            return rest.split("/", 1)[1]
+    return norm
 
 
 def evaluate_policy(norm_event: Dict[str, Any]) -> GuardDecision:
@@ -378,6 +397,8 @@ def evaluate_policy(norm_event: Dict[str, Any]) -> GuardDecision:
         else:
             rel_target = ""
 
+        effective_target = _unwrap_worktree_rel_path(rel_target) if rel_target else ""
+
         if phase in ledger.READ_ONLY_PHASES and mutating:
             if rel_target and _is_orch_internal_path(rel_target):
                 return GuardDecision(
@@ -393,23 +414,34 @@ def evaluate_policy(norm_event: Dict[str, Any]) -> GuardDecision:
                 ),
             )
 
-        if mutating and rel_target and not _is_orch_internal_path(rel_target):
-            if integrity_mode == "benchmark" and locked_tests and _path_matches_any(rel_target, locked_tests):
+        if mutating and effective_target and not _is_orch_internal_path(rel_target):
+            if integrity_mode == "benchmark" and locked_tests and _path_matches_any(effective_target, locked_tests):
                 return GuardDecision(
                     allowed=False,
                     action="deny",
                     reason="Blocked in benchmark integrity mode: locked test '{0}' is read-only.".format(
-                        rel_target
+                        effective_target
                     ),
                 )
+            worker_id = str(norm_event.get("worker_id") or "").strip()
+            if phase == "EXECUTING" and worker_id:
+                ok_lock, lock_reason = worktree.check_worker_write_allowed(
+                    ws_root, worker_id, effective_target
+                )
+                if not ok_lock:
+                    return GuardDecision(
+                        allowed=False,
+                        action="deny",
+                        reason=lock_reason,
+                    )
             if phase == "EXECUTING" and allowed_write_paths and not _path_matches_any(
-                rel_target, allowed_write_paths
+                effective_target, allowed_write_paths
             ):
                 return GuardDecision(
                     allowed=False,
                     action="deny",
                     reason="Blocked by write-scope lock: '{0}' is outside allowed_write_paths.".format(
-                        rel_target
+                        effective_target
                     ),
                 )
 

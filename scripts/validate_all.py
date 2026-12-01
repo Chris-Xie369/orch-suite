@@ -260,7 +260,7 @@ def check_skills(errors: List[str], notes: List[str]) -> None:
 
 
 def check_python_stdlib_and_compat(errors: List[str], notes: List[str]) -> None:
-    py_files = sorted((REPO_ROOT / "core").glob("*.py")) + [REPO_ROOT / "scripts" / "validate_all.py"]
+    py_files = sorted((REPO_ROOT / "core").glob("*.py")) + sorted((REPO_ROOT / "scripts").glob("*.py"))
     checked = 0
     for py_file in py_files:
         checked += 1
@@ -319,6 +319,29 @@ def check_claude_agents(errors: List[str], notes: List[str]) -> None:
                 )
             )
     notes.append("Validated {0} Claude Code subagent(s) (no hooks/permissionMode).".format(len(agent_files)))
+
+
+def check_all_adapters(errors: List[str], notes: List[str]) -> None:
+    json_targets = (
+        REPO_ROOT / "adapters" / "claude-code" / "hooks" / "hooks.json",
+        REPO_ROOT / "adapters" / "codex" / "hooks.json",
+        REPO_ROOT / "adapters" / "opencode" / "opencode.json",
+        REPO_ROOT / "adapters" / "hermes" / "hooks.json",
+        REPO_ROOT / "adapters" / "hermes" / "config.json",
+    )
+    for target in json_targets:
+        if not target.is_file():
+            errors.append("Missing adapter config: {0}".format(target.relative_to(REPO_ROOT)))
+            continue
+        try:
+            json.loads(target.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append("Invalid JSON in {0}: {1}".format(target.relative_to(REPO_ROOT), exc))
+
+    codex_toml = REPO_ROOT / "adapters" / "codex" / "config.toml"
+    if not codex_toml.is_file() or codex_toml.stat().st_size == 0:
+        errors.append("Missing or empty adapters/codex/config.toml.")
+    notes.append("Validated all four platform adapters (claude-code, codex, opencode, hermes).")
 
 
 def check_antigravity_hooks_live(errors: List[str], notes: List[str]) -> None:
@@ -394,6 +417,7 @@ def main() -> int:
     check_skills(errors, notes)
     check_python_stdlib_and_compat(errors, notes)
     check_claude_agents(errors, notes)
+    check_all_adapters(errors, notes)
     check_antigravity_hooks_live(errors, notes)
 
     for note in notes:

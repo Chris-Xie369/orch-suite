@@ -1,0 +1,13 @@
+{
+  "name": "orch-suite",
+  "version": "0.1.0",
+  "skills_dir": "../../skills",
+  "rules_file": "../../rules/AGENTS.md",
+  "guard_command": "python3 core/guard.py --host hermes",
+  "ctl_command": "python3 core/orchctl.py",
+  "mcp_bridge": {
+    "command": ["python3", "core/mcp_bridge.py"],
+    "transport": "stdio"
+  },
+  "fail_closed": true
+}

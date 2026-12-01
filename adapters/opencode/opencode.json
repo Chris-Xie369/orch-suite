@@ -1,0 +1,32 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md",
+    "../../rules/AGENTS.md",
+    "../../skills/orch-route/SKILL.md",
+    "../../skills/orch-loop/SKILL.md",
+    "../../skills/orch-boost/SKILL.md",
+    "../../skills/orch-swarm/SKILL.md"
+  ],
+  "agent": {
+    "orch-planner": {
+      "description": "Read-only planner and reviewer for orch-suite runs",
+      "mode": "subagent",
+      "permission": {
+        "edit": "deny",
+        "write": "deny"
+      }
+    },
+    "orch-executor": {
+      "description": "Scoped executor for orch-suite runs",
+      "mode": "subagent"
+    }
+  },
+  "mcp": {
+    "orch-suite-bridge": {
+      "type": "local",
+      "command": ["python3", "core/mcp_bridge.py"],
+      "enabled": true
+    }
+  }
+}

@@ -85,7 +85,10 @@ def _normalize_rel_path(workspace: Path, file_path: str) -> str:
             rel = candidate
     else:
         rel = candidate
-    return rel.as_posix().lstrip("./")
+    pos = rel.as_posix()
+    while pos.startswith("./"):
+        pos = pos[2:]
+    return pos
 
 
 def capture_baselines(workspace: Path, run_dir: Path, locked_tests: List[str]) -> Dict[str, Any]:
