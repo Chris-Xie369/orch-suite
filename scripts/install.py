@@ -136,6 +136,20 @@ def install_bundle(
     elif host in ("codex", "opencode", "hermes"):
         _copy_tree(REPO_ROOT / "adapters" / host, dest, dry_run, copied)
         _copy_tree(REPO_ROOT / "rules", dest / "rules", dry_run, copied)
+        if not dry_run:
+            guard_abs = (dest / "core" / "guard.py").as_posix()
+            mcp_abs = (dest / "core" / "mcp_bridge.py").as_posix()
+            ctl_abs = (dest / "core" / "orchctl.py").as_posix()
+            for cfg_name in ("hooks.json", "config.json", "opencode.json"):
+                cfg_path = dest / cfg_name
+                if cfg_path.is_file():
+                    text = cfg_path.read_text(encoding="utf-8")
+                    text = text.replace("core/guard.py", guard_abs)
+                    text = text.replace("core/mcp_bridge.py", mcp_abs)
+                    text = text.replace("core/orchctl.py", ctl_abs)
+                    text = text.replace("../../skills/", "./skills/")
+                    text = text.replace("../../rules/", "./rules/")
+                    cfg_path.write_text(text, encoding="utf-8")
 
     elif host == "all":
         _copy_tree(REPO_ROOT / "adapters", dest / "adapters", dry_run, copied)

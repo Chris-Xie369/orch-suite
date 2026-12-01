@@ -61,6 +61,27 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
     assert (cc_dest / ".claude-plugin" / "plugin.json").is_file()
     assert (cc_dest / "agents" / "orch-planner.md").is_file()
 
+    codex_dest = tmp_path / "codex-install"
+    codex_proc = subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / "scripts" / "install.py"),
+            "install",
+            "--host",
+            "codex",
+            "--all",
+            "--dest",
+            str(codex_dest),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    assert codex_proc.returncode == 0
+    codex_hooks = (codex_dest / "hooks.json").read_text(encoding="utf-8")
+    assert (codex_dest.resolve() / "core" / "guard.py").as_posix() in codex_hooks
+
 
 def test_install_antigravity_bundle_passes_agy_strict_validate(tmp_path: Path) -> None:
     agy_dest = tmp_path / "agy-install"
