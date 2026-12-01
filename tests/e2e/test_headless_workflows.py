@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -321,15 +322,24 @@ def test_e2e_installer_full_antigravity_and_doctor(tmp_path: Path) -> None:
     assert inst.returncode == 0
     summary = json.loads(inst.stdout)
     assert len(summary["skills"]) == 5
+    for expected in (
+        "plugin.json",
+        "hooks.json",
+        "rules/AGENTS.md",
+        "assets/logo.svg",
+        "core/guard.py",
+    ):
+        assert (dest / expected).is_file()
 
-    agy = subprocess.run(
-        ["agy", "plugin", "validate", "--strict", str(dest)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    assert agy.returncode == 0, agy.stdout + "\n" + agy.stderr
+    if shutil.which("agy"):
+        agy = subprocess.run(
+            ["agy", "plugin", "validate", "--strict", str(dest)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        assert agy.returncode == 0, agy.stdout + "\n" + agy.stderr
 
     doc = subprocess.run(
         [sys.executable, str(REPO_ROOT / "scripts" / "install.py"), "doctor", "--json"],

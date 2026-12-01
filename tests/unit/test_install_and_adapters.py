@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -102,15 +103,25 @@ def test_install_antigravity_bundle_passes_agy_strict_validate(tmp_path: Path) -
         check=False,
     )
     assert proc.returncode == 0
+    for expected in (
+        "plugin.json",
+        "hooks.json",
+        "rules/AGENTS.md",
+        "assets/logo.svg",
+        "core/guard.py",
+        "skills/orch-loop/SKILL.md",
+    ):
+        assert (agy_dest / expected).is_file()
 
-    val = subprocess.run(
-        ["agy", "plugin", "validate", "--strict", str(agy_dest)],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
-    assert val.returncode == 0, val.stdout + "\n" + val.stderr
+    if shutil.which("agy"):
+        val = subprocess.run(
+            ["agy", "plugin", "validate", "--strict", str(agy_dest)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        assert val.returncode == 0, val.stdout + "\n" + val.stderr
 
 
 def test_install_doctor_passes_all_probes() -> None:
