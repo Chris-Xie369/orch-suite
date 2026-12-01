@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch-suite.dev/schemas/ledger.schema.json",
+  "title": "Orchestration Run Ledger State",
+  "description": "Deterministic state contract for .orch/runs/<run-id>/state.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "workspace_root",
+    "created_at",
+    "updated_at",
+    "active_mode",
+    "phase",
+    "integrity_mode",
+    "plan_path",
+    "locked_tests",
+    "allowed_write_paths",
+    "negative_constraints",
+    "counters",
+    "limits",
+    "circuit_breaker",
+    "escalation_history",
+    "latest_verification"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workspace_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "active_mode": {
+      "type": "string",
+      "enum": ["orch-loop", "orch-boost", "orch-swarm", "orch-teamwork"]
+    },
+    "phase": {
+      "type": "string",
+      "enum": ["PLANNING", "EXECUTING", "REPLAN_REQUIRED", "REVIEWING", "COMPLETED", "HALTED"]
+    },
+    "integrity_mode": {
+      "type": "string",
+      "enum": ["development", "demo", "benchmark"]
+    },
+    "plan_path": {
+      "type": ["string", "null"]
+    },
+    "locked_tests": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "allowed_write_paths": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "negative_constraints": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "counters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "consecutive_failures",
+        "escalations",
+        "challenge_rounds",
+        "verifier_rejections",
+        "execution_steps"
+      ],
+      "properties": {
+        "consecutive_failures": { "type": "integer", "minimum": 0 },
+        "escalations": { "type": "integer", "minimum": 0 },
+        "challenge_rounds": { "type": "integer", "minimum": 0 },
+        "verifier_rejections": { "type": "integer", "minimum": 0 },
+        "execution_steps": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_consecutive_failures",
+        "max_escalations",
+        "max_challenge_rounds",
+        "max_verifier_rejections",
+        "max_steps_per_execution"
+      ],
+      "properties": {
+        "max_consecutive_failures": { "type": "integer", "minimum": 1, "default": 2 },
+        "max_escalations": { "type": "integer", "minimum": 1, "default": 3 },
+        "max_challenge_rounds": { "type": "integer", "minimum": 1, "default": 3 },
+        "max_verifier_rejections": { "type": "integer", "minimum": 1, "default": 2 },
+        "max_steps_per_execution": { "type": "integer", "minimum": 1, "default": 15 }
+      }
+    },
+    "circuit_breaker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tripped", "reason", "trigger", "tripped_at"],
+      "properties": {
+        "tripped": { "type": "boolean" },
+        "reason": { "type": ["string", "null"] },
+        "trigger": {
+          "type": ["string", "null"],
+          "enum": [
+            "consecutive_failures",
+            "scope_drift",
+            "decision_ambiguity",
+            "integrity_violation",
+            "budget_or_stall",
+            "max_challenge_rounds",
+            "max_verifier_rejections",
+            null
+          ]
+        },
+        "tripped_at": { "type": ["string", "null"] }
+      }
+    },
+    "escalation_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["escalation_number", "trigger", "reason", "from_phase", "timestamp"],
+        "properties": {
+          "escalation_number": { "type": "integer", "minimum": 1 },
+          "trigger": {
+            "type": "string",
+            "enum": [
+              "consecutive_failures",
+              "scope_drift",
+              "decision_ambiguity",
+              "integrity_violation",
+              "budget_or_stall"
+            ]
+          },
+          "reason": { "type": "string" },
+          "from_phase": { "type": "string" },
+          "timestamp": { "type": "string", "format": "date-time" },
+          "details": { "type": "object" }
+        }
+      }
+    },
+    "latest_verification": {
+      "type": ["object", "null"],
+      "properties": {
+        "command": { "type": "string" },
+        "exit_code": { "type": "integer" },
+        "passed": { "type": "boolean" },
+        "stdout_sha256": { "type": "string" },
+        "stderr_sha256": { "type": "string" },
+        "recorded_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

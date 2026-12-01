@@ -1,0 +1,16 @@
+{
+  "name": "orch-suite",
+  "displayName": "Multi-Agent Orchestration Suite",
+  "version": "0.1.0",
+  "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and dual-model planning-execution loop.",
+  "license": "MIT",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "orch-suite contributors"
+  },
+  "suggestedPrompts": [
+    "Run orch-loop to plan and implement a feature with deterministic replan triggers",
+    "Audit locked test integrity and record command verification evidence",
+    "Validate orch-suite plugin compliance and four-host hook wire protocols"
+  ]
+}

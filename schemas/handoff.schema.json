@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch-suite.dev/schemas/handoff.schema.json",
+  "title": "Orchestration Phase Handoff",
+  "description": "Compact handoff payload exchanged across PLANNING, EXECUTING, REPLAN_REQUIRED, and REVIEWING phases",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "run_id",
+    "from_phase",
+    "to_phase",
+    "timestamp",
+    "status",
+    "trigger",
+    "summary",
+    "completed_steps",
+    "remaining_steps",
+    "modified_files",
+    "evidence_refs",
+    "blockers",
+    "negative_constraints"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "run_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "from_phase": {
+      "type": "string",
+      "enum": ["PLANNING", "EXECUTING", "REPLAN_REQUIRED", "REVIEWING"]
+    },
+    "to_phase": {
+      "type": "string",
+      "enum": ["PLANNING", "EXECUTING", "REPLAN_REQUIRED", "REVIEWING", "COMPLETED", "HALTED"]
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ready_for_execution",
+        "replan_requested",
+        "ready_for_review",
+        "approved",
+        "halted"
+      ]
+    },
+    "trigger": {
+      "type": ["string", "null"],
+      "enum": [
+        "consecutive_failures",
+        "scope_drift",
+        "decision_ambiguity",
+        "integrity_violation",
+        "budget_or_stall",
+        null
+      ]
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "completed_steps": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "remaining_steps": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "modified_files": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["command", "exit_code", "stdout_sha256"],
+        "properties": {
+          "command": { "type": "string" },
+          "exit_code": { "type": "integer" },
+          "stdout_sha256": { "type": "string" }
+        }
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "negative_constraints": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

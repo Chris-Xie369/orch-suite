@@ -1,0 +1,12 @@
+{
+  "name": "orch-suite",
+  "version": "0.1.0",
+  "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and orch-loop.",
+  "author": {
+    "name": "orch-suite contributors"
+  },
+  "license": "MIT",
+  "skills": "../../skills",
+  "agents": "./agents",
+  "hooks": "./hooks/hooks.json"
+}

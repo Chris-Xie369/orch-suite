@@ -1,0 +1,16 @@
+# OpenAI Codex CLI Adapter Configuration for orch-suite
+
+model_reasoning_effort = "medium"
+
+[profiles.orch-planner]
+model_reasoning_effort = "high"
+sandbox_mode = "read-only"
+approval_policy = "on-request"
+
+[profiles.orch-executor]
+model_reasoning_effort = "medium"
+sandbox_mode = "workspace-write"
+approval_policy = "on-request"
+
+[features]
+hooks = true
