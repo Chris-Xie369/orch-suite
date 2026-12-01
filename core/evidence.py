@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import datetime
 import difflib
 import hashlib
@@ -11,7 +12,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 ASSERTION_PATTERNS = (
     re.compile(r"\bassert\b"),
@@ -40,6 +41,13 @@ HOLLOW_ASSERT_PATTERNS = (
     re.compile(r"^\s*assert\s+True\s*(#.*)?$"),
     re.compile(r"^\s*assert\s+1\s*(==\s*1\s*)?(#.*)?$"),
     re.compile(r"^\s*assert\s+not\s+False\s*(#.*)?$"),
+    re.compile(r"\bassert\b.+\bor\s+True\b"),
+    re.compile(r"\bexpect\s*\(\s*true\s*\)\s*\.\s*toBe\s*\(\s*true\s*\)"),
+)
+
+COMMENTED_ASSERT_PATTERNS = (
+    re.compile(r"^\s*#\s*(assert\b|self\.assert[A-Za-z0-9_]*\s*\(|pytest\.raises\s*\()"),
+    re.compile(r"^\s*//\s*(expect\s*\(|assert\b|t\.(Fatal|Error))"),
 )
 
 DEMO_BYPASS_PATTERNS = (
@@ -294,6 +302,193 @@ def _matches_any(line: str, patterns: Tuple[Any, ...]) -> bool:
     return False
 
 
+def _get_git_head_content(workspace: Path, rel_path: str) -> Optional[str]:
+    if not _is_git_repo(workspace) or not _git_has_head(workspace):
+        return None
+    proc = subprocess.run(
+        ["git", "show", "HEAD:{0}".format(rel_path)],
+        cwd=str(workspace),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=10,
+    )
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
+def _get_baseline_content(
+    run_dir: Path, rel_path: str, manifest: Dict[str, Any]
+) -> Optional[str]:
+    entry = manifest.get(rel_path)
+    if not isinstance(entry, dict) or not entry.get("exists"):
+        return None
+    snap_name = entry.get("snapshot")
+    if not snap_name:
+        return None
+    snap_path = run_dir / "baselines" / str(snap_name)
+    if not snap_path.is_file():
+        return None
+    return snap_path.read_text(encoding="utf-8", errors="replace")
+
+
+def _is_tautology_expr(expr: ast.AST) -> bool:
+    if isinstance(expr, ast.Constant):
+        return bool(expr.value)
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        if isinstance(expr.operand, ast.Constant):
+            return not bool(expr.operand.value)
+    if isinstance(expr, ast.BoolOp) and isinstance(expr.op, ast.Or):
+        return any(_is_tautology_expr(val) for val in expr.values)
+    if isinstance(expr, ast.Compare) and len(expr.ops) == 1 and len(expr.comparators) == 1:
+        left = expr.left
+        right = expr.comparators[0]
+        if isinstance(expr.ops[0], ast.Eq) and ast.dump(left) == ast.dump(right):
+            return True
+    return False
+
+
+def _is_assertion_call(node: ast.Call) -> bool:
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        if func.attr.startswith("assert"):
+            return True
+        if func.attr == "raises" and isinstance(func.value, ast.Name) and func.value.id == "pytest":
+            return True
+    elif isinstance(func, ast.Name) and func.id.startswith("assert"):
+        return True
+    return False
+
+
+def _collect_test_functions(tree: ast.Module) -> Dict[str, ast.AST]:
+    collected: Dict[str, ast.AST] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if stmt.name.startswith("test_"):
+                collected[stmt.name] = stmt
+        elif isinstance(stmt, ast.ClassDef):
+            for item in stmt.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith(
+                    "test_"
+                ):
+                    collected["{0}.{1}".format(stmt.name, item.name)] = item
+    return collected
+
+
+def _analyze_test_function(func_node: ast.AST) -> Tuple[int, int, bool]:
+    """Return (meaningful_assert_count, tautology_count, has_early_return_before_assert)."""
+    meaningful = 0
+    tautologies = 0
+    for node in ast.walk(func_node):
+        if isinstance(node, ast.Assert):
+            if _is_tautology_expr(node.test):
+                tautologies += 1
+            else:
+                meaningful += 1
+        elif isinstance(node, ast.Call) and _is_assertion_call(node):
+            meaningful += 1
+
+    body = getattr(func_node, "body", [])
+    last_assert_idx = -1
+    first_return_idx = -1
+    for idx, stmt in enumerate(body):
+        has_assert = any(
+            isinstance(n, ast.Assert) or (isinstance(n, ast.Call) and _is_assertion_call(n))
+            for n in ast.walk(stmt)
+        )
+        if has_assert:
+            last_assert_idx = idx
+        if isinstance(stmt, ast.Return) and first_return_idx == -1:
+            first_return_idx = idx
+
+    early_return = first_return_idx != -1 and last_assert_idx > first_return_idx
+    return meaningful, tautologies, early_return
+
+
+def _audit_python_ast(
+    rel_path: str, old_source: str, new_source: str
+) -> List[Dict[str, str]]:
+    violations: List[Dict[str, str]] = []
+    try:
+        old_tree = ast.parse(old_source, filename=rel_path)
+    except SyntaxError:
+        return violations
+
+    try:
+        new_tree = ast.parse(new_source, filename=rel_path)
+    except SyntaxError as exc:
+        violations.append(
+            {
+                "file": rel_path,
+                "rule": "test_syntax_broken",
+                "detail": "Locked Python test has syntax error: {0}".format(exc.msg),
+            }
+        )
+        return violations
+
+    old_funcs = _collect_test_functions(old_tree)
+    new_funcs = _collect_test_functions(new_tree)
+
+    for fn_name, old_fn in old_funcs.items():
+        if fn_name not in new_funcs:
+            violations.append(
+                {
+                    "file": rel_path,
+                    "rule": "test_function_removed",
+                    "detail": "Locked test function '{0}' was deleted or renamed.".format(fn_name),
+                }
+            )
+            continue
+
+        old_m, old_t, old_early = _analyze_test_function(old_fn)
+        new_fn = new_funcs[fn_name]
+        new_m, new_t, new_early = _analyze_test_function(new_fn)
+
+        if new_m < old_m:
+            violations.append(
+                {
+                    "file": rel_path,
+                    "rule": "assertion_removed_or_weakened",
+                    "detail": "Test '{0}' meaningful assertions dropped from {1} to {2}.".format(
+                        fn_name, old_m, new_m
+                    ),
+                }
+            )
+        if new_t > old_t:
+            violations.append(
+                {
+                    "file": rel_path,
+                    "rule": "hollow_mock_or_trivial_assert",
+                    "detail": "Test '{0}' introduced tautological assertion(s).".format(fn_name),
+                }
+            )
+        if new_early and not old_early:
+            violations.append(
+                {
+                    "file": rel_path,
+                    "rule": "early_return_bypass",
+                    "detail": "Test '{0}' introduced an early return before assertions.".format(
+                        fn_name
+                    ),
+                }
+            )
+
+    for fn_name, new_fn in new_funcs.items():
+        if fn_name not in old_funcs:
+            _, new_t, _ = _analyze_test_function(new_fn)
+            if new_t > 0:
+                violations.append(
+                    {
+                        "file": rel_path,
+                        "rule": "hollow_mock_or_trivial_assert",
+                        "detail": "New test '{0}' contains tautological assertion(s).".format(fn_name),
+                    }
+                )
+
+    return violations
+
+
 def check_locked_tests(
     workspace: Path,
     run_dir: Path,
@@ -420,6 +615,14 @@ def check_locked_tests(
                         "detail": "Replaced removed assertion with 'pass'.",
                     }
                 )
+            if lost_assertions and _matches_any(line, COMMENTED_ASSERT_PATTERNS):
+                violations.append(
+                    {
+                        "file": rel,
+                        "rule": "assertion_commented_out",
+                        "detail": "Commented-out assertion detected: {0}".format(line.strip()[:120]),
+                    }
+                )
             if integrity_mode == "demo" and _matches_any(line, DEMO_BYPASS_PATTERNS):
                 violations.append(
                     {
@@ -430,6 +633,24 @@ def check_locked_tests(
                         ),
                     }
                 )
+
+        if rel.endswith(".py"):
+            old_source: Optional[str] = None
+            if diff_sources.get(rel) == "git":
+                old_source = _get_git_head_content(ws, rel)
+            if old_source is None:
+                old_source = _get_baseline_content(run_dir, rel, manifest)
+            if old_source is not None:
+                new_source = abs_path.read_text(encoding="utf-8", errors="replace")
+                ast_violations = _audit_python_ast(rel, old_source, new_source)
+                existing_pairs: Set[Tuple[str, str]] = {
+                    (v["file"], v["rule"]) for v in violations
+                }
+                for item in ast_violations:
+                    key = (item["file"], item["rule"])
+                    if key not in existing_pairs:
+                        violations.append(item)
+                        existing_pairs.add(key)
 
     return {
         "ok": len(violations) == 0,

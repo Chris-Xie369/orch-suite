@@ -57,12 +57,16 @@ SHELL_TOOL_NAMES = frozenset(
 )
 
 MUTATING_SHELL_PATTERNS = (
-    re.compile(r"(?:^|[;&|]\s*)(rm|mv|cp|mkdir|rmdir|touch|chmod|chown|truncate|dd|tee)\b"),
-    re.compile(r"\bsed\s+-i\b"),
-    re.compile(r"\bperl\s+-i\b"),
+    re.compile(
+        r"(?:^|(?:[;&|]|[\"'])\s*)(rm|mv|cp|mkdir|rmdir|touch|chmod|chown|truncate|dd|tee)\b"
+    ),
+    re.compile(r"\bsed\s+-[a-zA-Z]*i\b"),
+    re.compile(r"\bperl\s+-[a-zA-Z]*i\b"),
     re.compile(r"(?:^|[^0-9])>{1,2}\s*[^\s&]"),
     re.compile(r"<<-?\s*['\"]?[A-Za-z0-9_]+"),
-    re.compile(r"\bgit\s+(commit|reset|checkout|clean|rebase|merge|apply|am|push)\b"),
+    re.compile(
+        r"\bgit\s+(commit|reset|checkout|clean|rebase|merge|apply|am|push|stash\s+(?:drop|pop|apply|clear))\b"
+    ),
     re.compile(r"\bapply_patch\b"),
     re.compile(r"\bopen\s*\([^)]*['\"][wax+]['\"]"),
 )
@@ -240,15 +244,16 @@ def _is_mutating_tool(tool_name: str, command: str) -> bool:
 
 
 def _normalize_rel_path(workspace_root: Path, raw_path: str) -> str:
+    ws_resolved = workspace_root.resolve()
     candidate = Path(raw_path)
     if candidate.is_absolute():
-        try:
-            rel = candidate.resolve().relative_to(workspace_root.resolve())
-        except ValueError:
-            return candidate.as_posix()
+        resolved = candidate.resolve()
     else:
-        rel = candidate
-    return rel.as_posix().lstrip("./")
+        resolved = (ws_resolved / candidate).resolve()
+    try:
+        return resolved.relative_to(ws_resolved).as_posix().lstrip("./")
+    except ValueError:
+        return resolved.as_posix()
 
 
 def _path_matches_any(rel_path: str, patterns: List[str]) -> bool:
@@ -340,13 +345,19 @@ def evaluate_policy(norm_event: Dict[str, Any]) -> GuardDecision:
         )
 
     if event == "UserPromptSubmit":
-        summary = "Active orch-suite run '{0}' (mode={1}, phase={2}, escalations={3}/{4}).".format(
+        summary = "Active orch-suite run '{0}' (mode={1}, phase={2}, escalations={3}/{4}".format(
             state["run_id"],
             state["active_mode"],
             phase,
             state["counters"]["escalations"],
             state["limits"]["max_escalations"],
         )
+        if state["active_mode"] == "orch-boost":
+            summary += ", challenge_rounds={0}/{1}".format(
+                state["counters"]["challenge_rounds"],
+                state["limits"]["max_challenge_rounds"],
+            )
+        summary += ")."
         if neg_constraints:
             summary += " Constraints: " + "; ".join(neg_constraints[:5])
         return GuardDecision(

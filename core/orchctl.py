@@ -12,7 +12,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from core import evidence, guard, ledger  # noqa: E402
+from core import evidence, guard, ledger, router  # noqa: E402
 
 
 def _print_json(data: Dict[str, Any]) -> None:
@@ -89,6 +89,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_guard.add_argument("--host", required=True, choices=list(guard.SUPPORTED_HOSTS))
     p_guard.add_argument("--event", required=True, choices=list(guard.SUPPORTED_EVENTS))
     p_guard.add_argument("--fail-closed-exit", action="store_true")
+
+    p_challenge = sub.add_parser(
+        "challenge", help="Record an adversarial challenge round (trips HALTED at 3)"
+    )
+    p_challenge.add_argument("--reason", required=True)
+    p_challenge.add_argument("--run-id", default=None)
+
+    p_vrej = sub.add_parser(
+        "verifier-reject", help="Record a verifier rejection (trips HALTED at 2)"
+    )
+    p_vrej.add_argument("--reason", required=True)
+    p_vrej.add_argument("--run-id", default=None)
+
+    p_route = sub.add_parser("route", help="Classify prompt intent into an orchestration mode")
+    p_route.add_argument("--prompt", required=True)
 
     return parser
 
@@ -214,6 +229,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.fail_closed_exit:
                 guard_argv.append("--fail-closed-exit")
             return guard.main(guard_argv)
+
+        if args.command == "challenge":
+            run_ledger = _require_ledger(ws, args.run_id)
+            state = run_ledger.record_challenge_round(reason=args.reason)
+            _print_json(state)
+            return 2 if state["phase"] == "HALTED" else 0
+
+        if args.command == "verifier-reject":
+            run_ledger = _require_ledger(ws, args.run_id)
+            state = run_ledger.record_verifier_rejection(reason=args.reason)
+            _print_json(state)
+            return 2 if state["phase"] == "HALTED" else 0
+
+        if args.command == "route":
+            _print_json(router.classify_intent(args.prompt))
+            return 0
 
     except ledger.LedgerError as exc:
         _print_json({"error": type(exc).__name__, "message": str(exc)})
