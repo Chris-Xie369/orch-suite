@@ -12,7 +12,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from core import board, evidence, guard, ledger, router, worktree  # noqa: E402
+from core import board, evidence, guard, ledger, router, teamwork, worktree  # noqa: E402
 
 
 def _print_json(data: Dict[str, Any]) -> None:
@@ -136,6 +136,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_wt.add_argument("--worker", default="")
     p_wt.add_argument("--base-ref", default="HEAD")
     p_wt.add_argument("--force", action="store_true")
+
+    p_tw = sub.add_parser("teamwork", help="Manage milestone scope lock, four gates, and rotation")
+    p_tw.add_argument(
+        "--action",
+        required=True,
+        choices=["lock-scope", "gate", "check-gates", "rotate"],
+    )
+    p_tw.add_argument("--run-id", default=None)
+    p_tw.add_argument("--scope-json", default="{}")
+    p_tw.add_argument("--allow-amend", action="store_true")
+    p_tw.add_argument("--milestone", default="M1")
+    p_tw.add_argument("--gate", default="", choices=[""] + list(teamwork.FOUR_GATES))
+    p_tw.add_argument("--passed", action="store_true")
+    p_tw.add_argument("--failed", action="store_true")
+    p_tw.add_argument("--reviewer", default="gate-auditor")
+    p_tw.add_argument("--evidence-ref", default="")
+    p_tw.add_argument("--notes", default="")
+    p_tw.add_argument("--summary", default="Milestone completed and verified.")
+    p_tw.add_argument("--completed-step", action="append", default=[], dest="completed_steps")
+    p_tw.add_argument("--remaining-step", action="append", default=[], dest="remaining_steps")
+    p_tw.add_argument("--modified-file", action="append", default=[], dest="modified_files")
+    p_tw.add_argument("--next-milestone", default=None)
 
     return parser
 
@@ -329,7 +351,67 @@ def main(argv: Optional[List[str]] = None) -> int:
                 _print_json(worktree.remove_worktree(ws_path, args.worker, force=args.force))
             return 0
 
-    except (ledger.LedgerError, board.BoardError, worktree.WorktreeError) as exc:
+        if args.command == "teamwork":
+            run_ledger = _require_ledger(ws, args.run_id)
+            state = run_ledger.load()
+            if args.action == "lock-scope":
+                spec = json.loads(args.scope_json)
+                _print_json(
+                    teamwork.lock_scope(
+                        run_ledger.run_dir, spec, allow_amend=args.allow_amend
+                    )
+                )
+            elif args.action == "gate":
+                if args.passed == args.failed:
+                    raise teamwork.TeamworkError("Specify exactly one of --passed or --failed.")
+                if not args.gate:
+                    raise teamwork.TeamworkError("Specify --gate for gate verdict.")
+                _print_json(
+                    teamwork.record_gate_verdict(
+                        run_ledger.run_dir,
+                        milestone_id=args.milestone,
+                        gate=args.gate,
+                        passed=bool(args.passed),
+                        reviewer=args.reviewer,
+                        evidence_ref=args.evidence_ref,
+                        notes=args.notes,
+                    )
+                )
+            elif args.action == "check-gates":
+                _print_json(teamwork.check_milestone_gates(run_ledger.run_dir, args.milestone))
+            elif args.action == "rotate":
+                ev_refs: List[Dict[str, Any]] = []
+                latest_ev = state.get("latest_verification")
+                if isinstance(latest_ev, dict) and latest_ev.get("command"):
+                    ev_refs.append(
+                        {
+                            "command": str(latest_ev["command"]),
+                            "exit_code": int(latest_ev["exit_code"]),
+                            "stdout_sha256": str(latest_ev.get("stdout_sha256") or ""),
+                        }
+                    )
+                _print_json(
+                    teamwork.rotate_milestone(
+                        run_ledger.run_dir,
+                        run_id=state["run_id"],
+                        milestone_id=args.milestone,
+                        summary=args.summary,
+                        completed_steps=args.completed_steps or [args.milestone],
+                        remaining_steps=args.remaining_steps,
+                        modified_files=args.modified_files,
+                        evidence_refs=ev_refs,
+                        negative_constraints=list(state.get("negative_constraints") or []),
+                        next_milestone=args.next_milestone,
+                    )
+                )
+            return 0
+
+    except (
+        ledger.LedgerError,
+        board.BoardError,
+        worktree.WorktreeError,
+        teamwork.TeamworkError,
+    ) as exc:
         _print_json({"error": type(exc).__name__, "message": str(exc)})
         return 1
 
