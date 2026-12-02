@@ -1,5 +1,5 @@
 ---
-name: orch-teamwork
+name: teamwork
 description: >-
   Deliver multi-milestone, long-horizon projects using an immutable interview
   scope lock, commander milestone rotation with compact handoffs, four

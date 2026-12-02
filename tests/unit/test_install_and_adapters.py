@@ -23,7 +23,7 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
             "--host",
             "claude-code",
             "--skills",
-            "orchestrator,orch-boost",
+            "orchestrator,boost",
             "--dest",
             str(dry_dest),
             "--dry-run",
@@ -45,7 +45,7 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
             "--host",
             "claude-code",
             "--skills",
-            "orchestrator,orch-boost",
+            "orchestrator,boost",
             "--dest",
             str(cc_dest),
         ],
@@ -56,8 +56,8 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
     )
     assert cc_proc.returncode == 0
     assert (cc_dest / "skills" / "orchestrator" / "SKILL.md").is_file()
-    assert (cc_dest / "skills" / "orch-boost" / "SKILL.md").is_file()
-    assert not (cc_dest / "skills" / "orch-swarm").exists()
+    assert (cc_dest / "skills" / "boost" / "SKILL.md").is_file()
+    assert not (cc_dest / "skills" / "swarm").exists()
     assert (cc_dest / "core" / "guard.py").is_file()
     assert (cc_dest / ".claude-plugin" / "plugin.json").is_file()
     assert (cc_dest / "agents" / "orch-planner.md").is_file()

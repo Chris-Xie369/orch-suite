@@ -1,5 +1,5 @@
 ---
-name: orch-route
+name: route
 description: >-
   Classify a task request deterministically and route it to direct execution,
   orch-loop, orch-boost (DeepInvestigator or DeepCoder), orch-swarm, or
@@ -52,9 +52,9 @@ The classifier emits JSON with `target`, optional `boost_track`, `confidence`,
 | :--- | :--- | :--- |
 | `direct` | Pure Q&A, explanations, status checks, single-line typo edits | Answer or edit directly without initializing `.orch/` |
 | `orch-loop` | Scoped feature/fix needing plan-execute-verify & replan triggers | Load `skills/orchestrator/SKILL.md` |
-| `orch-boost` | Flaky/race/deadlock/memory-leak bugs (`DeepInvestigator`) or adversarial/high-risk engineering (`DeepCoder`) | Load `skills/orch-boost/SKILL.md` |
-| `orch-swarm` | Independent multi-file/module fan-out with worktrees & shared board | Hand off to `orch-swarm` (or split into scoped loops until Milestone 3) |
-| `orch-teamwork` | Multi-milestone, multi-day, or four-gate audited delivery | Hand off to `orch-teamwork` (or track milestone-by-milestone) |
+| `orch-boost` | Flaky/race/deadlock/memory-leak bugs (`DeepInvestigator`) or adversarial/high-risk engineering (`DeepCoder`) | Load `skills/boost/SKILL.md` |
+| `orch-swarm` | Independent multi-file/module fan-out with worktrees & shared board | Load `skills/swarm/SKILL.md` |
+| `orch-teamwork` | Multi-milestone, multi-day, or four-gate audited delivery | Load `skills/teamwork/SKILL.md` |
 
 See [references/routing-matrix.md](./references/routing-matrix.md) for the full
 bilingual signal table and tie-breaking rules.

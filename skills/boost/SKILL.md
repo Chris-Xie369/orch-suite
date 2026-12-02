@@ -1,5 +1,5 @@
 ---
-name: orch-boost
+name: boost
 description: >-
   Run a vertical adversarial engineering pipeline with DeepInvestigator or
   DeepCoder tracks, baseline locking, multi-round red-team challenge loops

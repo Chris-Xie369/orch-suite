@@ -14,11 +14,11 @@ A vendor-neutral, cross-platform multi-agent orchestration skill suite built on 
 
 | Skill | Role | Core Guarantees |
 | :--- | :--- | :--- |
-| [`orch-route`](skills/orch-route/SKILL.md) | Bilingual intent router | Routes prompts to `direct`, `orch-loop`, `orch-boost`, `orch-swarm`, or `orch-teamwork` (`core/router.py`). |
-| [`orchestrator`](skills/orchestrator/SKILL.md) (mode: `orch-loop`) | Dual-role planning & execution loop | Read-only `PLANNING`, scoped `EXECUTING`, 5 automatic replan triggers, `max_escalations = 3` circuit breaker. |
-| [`orch-boost`](skills/orch-boost/SKILL.md) | Vertical adversarial pipeline | `DeepInvestigator` / `DeepCoder` tracks, baseline locks, red-team rounds capped at `max_challenge_rounds = 3`. |
-| [`orch-swarm`](skills/orch-swarm/SKILL.md) | Horizontal shared-board parallelism | Non-coding commander, static import Wave 0/1 split, `.parallel-lock.json`, Git Worktrees, SQLite WAL board, `@verifier` (`max_verifier_rejections = 2`) & `@monitor`. |
-| [`orch-teamwork`](skills/orch-teamwork/SKILL.md) | Long-horizon milestone delivery | Immutable `scope_lock.json`, four independent audit gates, `development`/`demo`/`benchmark` integrity tiers, compact handoffs. |
+| [`route`](skills/route/SKILL.md) | Bilingual intent router | Routes prompts to `direct`, `orch-loop`, `orch-boost`, `orch-swarm`, or `orch-teamwork` (`core/router.py`). |
+| [`orchestrator`](skills/orchestrator/SKILL.md) | Dual-role planning & execution loop | Read-only `PLANNING`, scoped `EXECUTING`, 5 automatic replan triggers, `max_escalations = 3` circuit breaker. |
+| [`boost`](skills/boost/SKILL.md) | Vertical adversarial pipeline | `DeepInvestigator` / `DeepCoder` tracks, baseline locks, red-team rounds capped at `max_challenge_rounds = 3`. |
+| [`swarm`](skills/swarm/SKILL.md) | Horizontal shared-board parallelism | Non-coding commander, static import Wave 0/1 split, `.parallel-lock.json`, Git Worktrees, SQLite WAL board, `@verifier` (`max_verifier_rejections = 2`) & `@monitor`. |
+| [`teamwork`](skills/teamwork/SKILL.md) | Long-horizon milestone delivery | Immutable `scope_lock.json`, four independent audit gates, `development`/`demo`/`benchmark` integrity tiers, compact handoffs. |
 
 ## Quickstart
 
@@ -36,7 +36,7 @@ agy plugin install https://github.com/Chris-Xie369/orch-suite
 **Via `scripts/install.py`:**
 ```bash
 # Preview installation without modifying disk
-python3 scripts/install.py install --host claude-code --skills orch-loop,orch-boost --dry-run
+python3 scripts/install.py install --host claude-code --skills orchestrator,boost --dry-run
 
 # Install full bundle for a target host
 python3 scripts/install.py install --host antigravity --all --dest /path/to/plugin-dir

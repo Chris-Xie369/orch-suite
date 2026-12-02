@@ -2,15 +2,15 @@
   "name": "orch-suite",
   "displayName": "Multi-Agent Orchestration Suite",
   "version": "0.1.0",
-  "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and five composable skills (orch-route, orch-loop, orch-boost, orch-swarm, orch-teamwork).",
+  "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and five composable skills (route, orchestrator, boost, swarm, teamwork).",
   "license": "MIT",
   "logo": "assets/logo.svg",
   "author": {
     "name": "orch-suite contributors"
   },
   "suggestedPrompts": [
-    "Use orch-route to classify my task and pick the right orchestration skill",
-    "Run orch-loop to plan and implement a feature with deterministic replan triggers",
-    "Run orch-boost to root-cause a race condition or stress-test a high-risk refactor"
+    "Use route to classify my task and pick the right orchestration skill",
+    "Run orchestrator to plan and implement a feature with deterministic replan triggers",
+    "Run boost to root-cause a race condition or stress-test a high-risk refactor"
   ]
 }

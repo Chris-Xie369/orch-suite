@@ -1,5 +1,5 @@
 ---
-name: orch-swarm
+name: swarm
 description: >-
   Coordinate horizontal multi-worker execution using a non-coding commander,
   static import dependency wave analysis, .parallel-lock.json write scopes,
