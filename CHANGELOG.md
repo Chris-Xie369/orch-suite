@@ -4,6 +4,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to `orch-suite` are documented in this file.
 
+## [0.2.1] - 2026-12-02
+
+### Changed
+- **Single-Screen 4-Tab `/orch-suite:orchestrator config` Menu**: Replaced the 2-round prompt with a single-screen 4-question flow (`Planner模型`, `Planner强度`, `Executor模型`, `Executor强度`) that saves in one Submit without a second round, auto-targeting `.orch/config.json` when present (or `~/.orch-suite/config.json` globally, overridable via `config global` / `config project`).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

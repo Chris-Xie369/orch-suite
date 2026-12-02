@@ -9,7 +9,7 @@ description: >-
 license: MIT
 compatibility: Cross-platform (Agent Skills 1.0, Claude Code, Codex CLI, OpenCode, Hermes-Agent, Antigravity)
 metadata:
-  version: "0.2.0"
+  version: "0.2.1"
   mode: orch-loop
   schema_version: "1.0.0"
 allowed-tools: Bash Read Grep Glob Edit Write AskUserQuestion
@@ -53,17 +53,15 @@ Built-in vendor-neutral defaults are `planner: inherit (effort=high)` and `execu
 
 ### 1. Chat-Based Config Inspection & Persistence (No Manual File Edits)
 Never tell the user to manually edit config files. Execute via `orchctl.py config`:
-- `/orch-suite:orchestrator config` (without `set` or `reset`):
-  1. Run `python3 "$ORCHCTL" config show` first to retrieve BOTH the currently saved `planner`/`executor` config (`model`, `effort`, `model_source`) AND `discovered_models` (the user's actual host-configured models, e.g. `glm-5.3[1M]`, `glm-5.4`, `glm-5.3-flash`).
-  2. Immediately invoke the host's native interactive selector (`AskUserQuestion` on Claude Code, `ask_question` on Antigravity; numbered fallback only if no interactive selector exists). **Use the exact `discovered_models` list symmetrically for BOTH Planner and Executor** (never hardcode `opus`/`sonnet`/`haiku` when `discovered_models` is non-empty), and **place the currently active saved model/effort as the first option**:
-     - **Round 1 (4 questions)**:
-       1. Scope/Action (state current config in question): `Global (~/.orch-suite/config.json)` | `Project (.orch/config.json)` | `Reset to defaults` | `View only`
-       2. Planner model: `Keep current (<cur>)` + discovered host models (e.g. `glm-5.3[1M] (opus)`, `glm-5.4 (fable)`, `glm-5.3-flash (sonnet)`) / `inherit` *(Other = any custom ID)*
-       3. Planner effort: `Keep current (<cur>)` | `high` | `max` | `medium` *(Other = `xhigh`, `low`, `inherit`)*
-       4. Executor model: `Keep current (<cur>)` + the **same discovered host models** / `inherit` *(Other = any custom ID)*
-     - **Round 2 (1 question, only when saving Global/Project)**:
-       - Executor effort: `Keep current (<cur>)` | `medium` | `low` | `high` *(Other = `xhigh`, `max`, `inherit`)*
-  3. Apply via `python3 "$ORCHCTL" config set ...` (or `reset`) and display the updated effective config table.
+- `/orch-suite:orchestrator config [global|project]` (without `set` or `reset`):
+  1. Run `python3 "$ORCHCTL" config show` to get current config, `sources.project_exists`, and `discovered_models`.
+  2. Determine target scope automatically: use `global` or `project` if explicitly requested; otherwise use `project` when `sources.project_exists` is `true`, else `global`.
+  3. Launch **ONE single-screen, 4-question interactive menu** (`AskUserQuestion` on Claude Code, `ask_question` on Antigravity; numbered fallback only if no interactive selector exists) with **NO second round**:
+     - **Q1 (`Planner模型`, note target scope in prompt)**: `Keep current (<cur>)` + `discovered_models` + `inherit` *(Other = any custom ID)*
+     - **Q2 (`Planner强度`)**: `Keep current (<cur>)` | `high` | `max` | `medium` *(Other = `xhigh`, `low`, `inherit`)*
+     - **Q3 (`Executor模型`)**: `Keep current (<cur>)` + the **exact same `discovered_models`** + `inherit` *(Other = any custom ID)*
+     - **Q4 (`Executor强度`)**: `Keep current (<cur>)` | `medium` | `low` | `high` *(Other = `xhigh`, `max`, `inherit`)*
+  4. Immediately run `python3 "$ORCHCTL" config set --scope <scope> ...` once after Submit and print the updated effective config table.
   - *Tip*: For instant zero-LLM terminal setup, users can run `orch-config` or `python3 "$ORCHCTL" config ui`.
 - `/orch-suite:orchestrator config set ...` or natural-language requests (e.g. "remember my global planner as opus:high and executor as sonnet:medium") → parse flags (`--scope global|project`, default `global`, optional `--mode orch-loop`, `--planner <model[:effort]>`, `--executor <model[:effort]>`, `--planner-effort`, `--executor-effort`) and run `python3 "$ORCHCTL" config set ...`.
 - `/orch-suite:orchestrator config reset [--global|--project|--all]` → run `python3 "$ORCHCTL" config reset --scope <scope>`.

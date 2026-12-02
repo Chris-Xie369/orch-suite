@@ -4,6 +4,11 @@
 
 本文件记录 `orch-suite` 的所有重要变更。
 
+## [0.2.1] - 2026-12-02
+
+### 变更
+- **一屏四标签 `/orch-suite:orchestrator config` 交互菜单**：将两轮交互改为一屏 4 个对称标签（`Planner模型`、`Planner强度`、`Executor模型`、`Executor强度`），一次提交直接落盘保存，取消第二轮等待；自动按项目存在与否写入 `.orch/config.json` 或全局 `~/.orch-suite/config.json`（支持 `config global` / `config project` 显式指定）。
+
 ## [0.2.0] - 2026-12-02
 
 ### 新增
