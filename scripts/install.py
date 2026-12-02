@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -153,6 +154,19 @@ def install_bundle(
 
     elif host == "all":
         _copy_tree(REPO_ROOT / "adapters", dest / "adapters", dry_run, copied)
+
+    if os.name == "nt" and not dry_run:
+        for cfg_rel in (
+            "hooks.json",
+            "config.json",
+            "opencode.json",
+            "hooks/hooks.json",
+        ):
+            cfg_path = dest / cfg_rel
+            if cfg_path.is_file():
+                text = cfg_path.read_text(encoding="utf-8")
+                text = text.replace('"python3 ', '"python ').replace('["python3",', '["python",')
+                cfg_path.write_text(text, encoding="utf-8")
 
     return {
         "host": host,

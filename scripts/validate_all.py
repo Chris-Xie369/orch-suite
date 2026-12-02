@@ -57,6 +57,7 @@ STDLIB_ALLOWLIST: Set[str] = set(getattr(sys, "stdlib_module_names", ())) | {
     "itertools",
     "json",
     "math",
+    "msvcrt",
     "os",
     "pathlib",
     "re",

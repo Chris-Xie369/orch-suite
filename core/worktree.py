@@ -36,6 +36,7 @@ def _utc_now_iso() -> str:
 
 
 def _strip_dot_slash(value: str) -> str:
+    value = value.replace("\\", "/")
     while value.startswith("./"):
         value = value[2:]
     return value
@@ -43,7 +44,7 @@ def _strip_dot_slash(value: str) -> str:
 
 def _normalize_rel(workspace: Path, raw_path: str) -> str:
     ws = workspace.resolve()
-    candidate = Path(raw_path)
+    candidate = Path(raw_path.replace("\\", "/"))
     resolved = candidate.resolve() if candidate.is_absolute() else (ws / candidate).resolve()
     try:
         return _strip_dot_slash(resolved.relative_to(ws).as_posix())

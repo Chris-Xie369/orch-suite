@@ -53,12 +53,23 @@ SHELL_TOOL_NAMES = frozenset(
         "exec_command",
         "terminal",
         "execute_command",
+        "powershell",
+        "pwsh",
+        "cmd",
     }
 )
 
 MUTATING_SHELL_PATTERNS = (
     re.compile(
         r"(?:^|(?:[;&|]|[\"'])\s*)(rm|mv|cp|mkdir|rmdir|touch|chmod|chown|truncate|dd|tee)\b"
+    ),
+    re.compile(
+        r"(?:^|(?:[;&|]|[\"'])\s*)(del|erase|rd|md|move|copy|xcopy|robocopy|ren|rename)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(Set-Content|Add-Content|Out-File|Remove-Item|Move-Item|Copy-Item|New-Item|Clear-Content|Rename-Item)\b",
+        re.IGNORECASE,
     ),
     re.compile(r"\bsed\s+-[a-zA-Z]*i\b"),
     re.compile(r"\bperl\s+-[a-zA-Z]*i\b"),
@@ -71,7 +82,9 @@ MUTATING_SHELL_PATTERNS = (
     re.compile(r"\bopen\s*\([^)]*['\"][wax+]['\"]"),
 )
 
-ORCHCTL_RE = re.compile(r"^\s*(?:python3?(?:\.\d+)?\s+)?(?:\S*/)?orchctl\.py\b")
+ORCHCTL_RE = re.compile(
+    r"^\s*(?:(?:python3?(?:\.\d+)?|py(?:\s+-3(?:\.\d+)?)?)\s+)?(?:[^\s]*[/\\])?orchctl\.py\b"
+)
 
 
 class GuardDecision:
@@ -245,6 +258,7 @@ def _is_mutating_tool(tool_name: str, command: str) -> bool:
 
 
 def _strip_dot_slash(value: str) -> str:
+    value = value.replace("\\", "/")
     while value.startswith("./"):
         value = value[2:]
     return value
@@ -252,7 +266,8 @@ def _strip_dot_slash(value: str) -> str:
 
 def _normalize_rel_path(workspace_root: Path, raw_path: str) -> str:
     ws_resolved = workspace_root.resolve()
-    candidate = Path(raw_path)
+    norm_raw = raw_path.replace("\\", "/")
+    candidate = Path(norm_raw)
     if candidate.is_absolute():
         resolved = candidate.resolve()
     else:

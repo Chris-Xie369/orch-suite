@@ -162,3 +162,66 @@ def test_orch_boost_context_includes_challenge_rounds(tmp_path: Path) -> None:
     injected = out["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert "mode=orch-boost" in injected
     assert "challenge_rounds=1/3" in injected
+
+
+@pytest.mark.parametrize(
+    "tool_name,cmd",
+    [
+        ("powershell", "Remove-Item src\\app.py"),
+        ("pwsh", 'Set-Content src/app.py "x"'),
+        ("run_command", 'pwsh -c "Out-File src/app.py"'),
+        ("cmd", 'cmd /c "del src\\app.py"'),
+        ("run_command", "move src\\a.py src\\b.py"),
+    ],
+)
+def test_windows_powershell_and_cmd_mutations_blocked_in_planning(
+    tmp_path: Path, tool_name: str, cmd: str
+) -> None:
+    ledger.init_run(str(tmp_path), "orch-loop", run_id="run-win-shell")
+    _, dec = guard.process_hook_stdin(
+        "codex",
+        "PreToolUse",
+        json.dumps(
+            _payload(
+                "codex",
+                "PreToolUse",
+                tmp_path,
+                tool_name=tool_name,
+                tool_args={"command": cmd},
+            )
+        ),
+    )
+    assert dec.allowed is False
+
+
+def test_windows_backslash_path_traversal_blocked_in_benchmark(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_locked.py").write_text(
+        "def test_x():\n    assert 1 == 1\n", encoding="utf-8"
+    )
+    run = ledger.init_run(
+        str(tmp_path),
+        "orch-loop",
+        run_id="run-win-path",
+        integrity_mode="benchmark",
+        locked_tests=["tests/test_locked.py"],
+        allowed_write_paths=["src/app.py"],
+    )
+    evidence.capture_baselines(tmp_path, run.run_dir, ["tests/test_locked.py"])
+    run.transition_phase("EXECUTING", reason="approved")
+
+    _, dec = guard.process_hook_stdin(
+        "claude-code",
+        "PreToolUse",
+        json.dumps(
+            _payload(
+                "claude-code",
+                "PreToolUse",
+                tmp_path,
+                tool_name="Edit",
+                tool_args={"file_path": "src\\..\\tests\\test_locked.py"},
+            )
+        ),
+    )
+    assert dec.allowed is False

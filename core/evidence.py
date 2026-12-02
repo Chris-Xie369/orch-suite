@@ -77,7 +77,7 @@ def _truncate(text: str, limit: int = 2000) -> str:
 
 
 def _normalize_rel_path(workspace: Path, file_path: str) -> str:
-    candidate = Path(file_path)
+    candidate = Path(file_path.replace("\\", "/"))
     if candidate.is_absolute():
         try:
             rel = candidate.resolve().relative_to(workspace.resolve())
