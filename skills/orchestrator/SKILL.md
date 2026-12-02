@@ -32,6 +32,45 @@ backed by `core/orchctl.py` and `.orch/runs/<run-id>/state.json`:
    verification commands (`orchctl.py verify`), audit locked tests for
    tampering, and obtain planner sign-off before closing the run.
 
+## Locating `orchctl.py` Across Hosts & External Repos
+
+When running inside any workspace (including external projects), resolve `ORCHCTL` first instead of assuming `./core/orchctl.py` exists in the current directory:
+
+```bash
+for p in \
+  "${CLAUDE_PLUGIN_ROOT:-}/core/orchctl.py" \
+  "$HOME/.claude/plugins/orch-suite/core/orchctl.py" \
+  "$HOME/.gemini/config/plugins/orch-suite/core/orchctl.py" \
+  "$HOME/.codex/orch-suite/core/orchctl.py" \
+  "./core/orchctl.py"; do
+  if [ -n "$p" ] && [ -f "$p" ]; then ORCHCTL="$p"; break; fi
+done
+```
+
+## Model & Effort Configuration (Cross-Host)
+
+Built-in vendor-neutral defaults are `planner: inherit (effort=high)` and `executor: inherit (effort=medium)`. Precedence is strictly: **single-run override > project config (`.orch/config.json`) > global config (`~/.orch-suite/config.json`) > defaults**. Open model IDs (e.g. `opus`, `sonnet`, `haiku`, `inherit`, `glm-5.3-flash`, `openrouter:deepseek-r1`) and efforts (`low`, `medium`, `high`, `xhigh`, `max`, `inherit`) are supported.
+
+### 1. Chat-Based Config Inspection & Persistence (No Manual File Edits)
+Never tell the user to manually edit config files. Execute via `orchctl.py config`:
+- `/orch-suite:orchestrator config` → run `python3 "$ORCHCTL" config show` and display effective `planner`/`executor` models, efforts, and sources (`override`/`project`/`global`/`default`).
+- `/orch-suite:orchestrator config set ...` or natural-language requests (e.g. "remember my global planner as opus:high and executor as sonnet:medium") → parse flags (`--scope global|project`, default `global`, optional `--mode orch-loop`, `--planner <model[:effort]>`, `--executor <model[:effort]>`, `--planner-effort`, `--executor-effort`) and run `python3 "$ORCHCTL" config set ...`.
+- `/orch-suite:orchestrator config reset [--global|--project|--all]` → run `python3 "$ORCHCTL" config reset --scope <scope>`.
+
+### 2. Single-Run Overrides & Ledger Recording
+Before planning, parse optional leading args before `<task>`:
+- Positional: `<planner[:effort]> <executor[:effort]> <task>` (e.g. `sonnet:high haiku:low <task>` or `glm-5.3-flash:xhigh glm-5.3-flash:low <task>`)
+- Key-value: `planner=<model[:effort]> executor=<model[:effort]> <task>`
+- No model args: omit flags so resolved global/project/default config applies.
+
+Pass any single-run overrides to `init` (`--planner ... --executor ...`) and report the resolved `model_config` (`model`, `effort`, and source) to the user.
+
+### 3. Cross-Host Runtime Dispatch Matrix
+- **Claude Code**: Delegate `PLANNING` / `REVIEWING` to `orch-planner` (or a read-only subagent if the named agent is unavailable) and `EXECUTING` to `orch-executor` (or the general-purpose subagent) via the `Agent` tool, passing `model` (when `!= "inherit"`) and `effort` (when `!= "inherit"`). If the provider rejects or ignores `effort`, proceed and note the graceful degradation.
+- **Antigravity**: Delegate via `invoke_subagent` passing `Model` where mapped (`inherit`, `pro`, `flash`, `flash_lite`); note explicitly that subagent `effort` degrades to host defaults.
+- **Codex CLI**: Map to `[profiles.orch-planner]` / `[profiles.orch-executor]` and `model_reasoning_effort`.
+- **OpenCode / Hermes / Other Agents**: Pass native subagent model/effort parameters if supported; otherwise inherit current session settings and report degraded fields without failing.
+
 ## Mode Mutex & Initialization
 
 Only one orchestration mode (`orch-loop`, `orch-boost`, `orch-swarm`,
@@ -40,7 +79,7 @@ Only one orchestration mode (`orch-loop`, `orch-boost`, `orch-swarm`,
 Initialize the run before making any workspace edits:
 
 ```bash
-python3 core/orchctl.py init \
+python3 "$ORCHCTL" init \
   --mode orch-loop \
   --integrity development \
   --lock-test tests/unit/test_target.py \
@@ -135,10 +174,3 @@ When `HALTED`:
 - Run `python3 core/orchctl.py status` to print the full diagnostic report.
 - Present the escalation history and blockers to the user; never clear or
   re-initialize a halted run without explicit user direction.
-
-## Model Selection (Optional Arguments)
-
-Users can optionally pass two model arguments when invoking `/orch-suite:orchestrator` (e.g. `/orch-suite:orchestrator sonnet haiku <task>`):
-
-- **No model arguments**: Use the configured defaults (`opus` for `orch-planner`, `sonnet` for `orch-executor`).
-- **Two model arguments** (`<planner_model> <executor_model>`): The first overrides the planning/review model (`orch-planner`) and the second overrides the execution model (`orch-executor`) for this run (valid values: `opus`, `sonnet`, `haiku`, `inherit`). Pass these overrides to the subagent `model` parameter when spawning `orch-planner` and `orch-executor`.

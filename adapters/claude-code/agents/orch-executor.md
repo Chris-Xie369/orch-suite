@@ -2,7 +2,8 @@
 name: orch-executor
 description: Fast scoped executor that implements approved orch-loop steps within allowed_write_paths and triggers replanning on blockers or failures.
 tools: Read, Grep, Glob, Edit, Write, Bash
-model: sonnet
+model: inherit
+effort: medium
 ---
 
 # `orch-executor`

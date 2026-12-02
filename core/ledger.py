@@ -552,7 +552,7 @@ class RunLedger:
 
     def get_diagnostic_report(self) -> Dict[str, Any]:
         state = self.load()
-        return {
+        report: Dict[str, Any] = {
             "run_id": state["run_id"],
             "active_mode": state["active_mode"],
             "phase": state["phase"],
@@ -563,6 +563,9 @@ class RunLedger:
             "escalation_history": state["escalation_history"],
             "latest_verification": state["latest_verification"],
         }
+        if state.get("model_config") is not None:
+            report["model_config"] = state["model_config"]
+        return report
 
 
 def init_run(
@@ -574,6 +577,7 @@ def init_run(
     allowed_write_paths: Optional[List[str]] = None,
     negative_constraints: Optional[List[str]] = None,
     limits: Optional[Dict[str, int]] = None,
+    model_config: Optional[Dict[str, Any]] = None,
 ) -> RunLedger:
     """Initialize a new orchestration run while enforcing the active_mode mutex lock."""
     if mode not in VALID_MODES:
@@ -652,6 +656,8 @@ def init_run(
             "escalation_history": [],
             "latest_verification": None,
         }
+        if model_config is not None:
+            state["model_config"] = model_config
 
         ledger = RunLedger(ws_root, new_run_id)
         _atomic_write_json(ledger.state_path, state)
@@ -664,15 +670,15 @@ def init_run(
                 "updated_at": now,
             },
         )
-        ledger._log_event(
-            "run_initialized",
-            {
-                "active_mode": mode,
-                "integrity_mode": integrity_mode,
-                "locked_tests": state["locked_tests"],
-                "allowed_write_paths": state["allowed_write_paths"],
-            },
-        )
+        init_payload: Dict[str, Any] = {
+            "active_mode": mode,
+            "integrity_mode": integrity_mode,
+            "locked_tests": state["locked_tests"],
+            "allowed_write_paths": state["allowed_write_paths"],
+        }
+        if model_config is not None:
+            init_payload["model_config"] = model_config
+        ledger._log_event("run_initialized", init_payload)
         return ledger
 
 

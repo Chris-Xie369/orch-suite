@@ -56,11 +56,15 @@ python3 scripts/install.py doctor
 
 ```bash
 python3 core/orchctl.py route --prompt "Debug intermittent race condition in worker queue"
+python3 core/orchctl.py config show
+python3 core/orchctl.py config set --scope global --planner opus:high --executor sonnet:medium
 python3 core/orchctl.py init --mode orch-loop --lock-test tests/unit/test_target.py --allow-write src/target.py
 python3 core/orchctl.py phase --to EXECUTING --reason "Plan approved"
 python3 core/orchctl.py verify -- pytest tests/ -v
 python3 core/orchctl.py close --status COMPLETED --reason "Verified"
 ```
+
+In chat, `/orch-suite:orchestrator` also supports `config` inspection/updates (`config`, `config set ...`, `config reset`) and per-run overrides (e.g. `/orch-suite:orchestrator sonnet:high haiku:low <task>`). Defaults are vendor-neutral (`planner: inherit/high`, `executor: inherit/medium`) with 3-tier precedence (`override > .orch/config.json > ~/.orch-suite/config.json > defaults`).
 
 ## Verification & Compliance
 

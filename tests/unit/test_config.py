@@ -1,0 +1,202 @@
+"""Unit and CLI integration tests for core/config.py and orchctl config/init."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+
+from core import config
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def _run_orchctl(args: List[str], env_home: Path) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env["ORCH_SUITE_CONFIG_HOME"] = str(env_home)
+    return subprocess.run(
+        [sys.executable, str(REPO_ROOT / "core" / "orchctl.py")] + args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+def test_parse_role_spec_and_validation() -> None:
+    assert config.parse_role_spec("sonnet") == ("sonnet", None)
+    assert config.parse_role_spec("sonnet:high") == ("sonnet", "high")
+    assert config.parse_role_spec(":low") == (None, "low")
+    assert config.parse_role_spec("glm-5.3-flash") == ("glm-5.3-flash", None)
+    assert config.parse_role_spec("glm-5.3-flash[1M]:xhigh") == ("glm-5.3-flash[1M]", "xhigh")
+    assert config.parse_role_spec("openrouter:deepseek-r1:high") == ("openrouter:deepseek-r1", "high")
+    assert config.parse_role_spec("ollama:qwen2.5") == ("ollama:qwen2.5", None)
+
+    with pytest.raises(config.ConfigError):
+        config.parse_role_spec(":ultra")
+    with pytest.raises(config.ConfigError):
+        config.parse_role_spec("")
+    with pytest.raises(config.ConfigError):
+        config.validate_model_name("bad model;rm")
+
+
+def test_three_tier_precedence_and_mode_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_home = tmp_path / "global_cfg"
+    monkeypatch.setenv("ORCH_SUITE_CONFIG_HOME", str(cfg_home))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    # 1. Defaults
+    d = config.resolve_config(str(ws))
+    assert d["planner"] == {
+        "model": "inherit",
+        "effort": "high",
+        "model_source": "default",
+        "effort_source": "default",
+    }
+    assert d["executor"] == {
+        "model": "inherit",
+        "effort": "medium",
+        "model_source": "default",
+        "effort_source": "default",
+    }
+
+    # 2. Global roles + mode-specific override within global
+    config.update_config("global", str(ws), {"planner": {"model": "opus", "effort": "xhigh"}})
+    config.update_config(
+        "global",
+        str(ws),
+        {"executor": {"model": "sonnet", "effort": "low"}},
+        mode="orch-loop",
+    )
+    g = config.resolve_config(str(ws), mode="orch-loop")
+    assert g["planner"]["model"] == "opus"
+    assert g["planner"]["effort"] == "xhigh"
+    assert g["planner"]["model_source"] == "global"
+    assert g["executor"]["model"] == "sonnet"
+    assert g["executor"]["effort"] == "low"
+    assert g["executor"]["model_source"] == "global"
+
+    # 3. Project overrides global
+    config.update_config("project", str(ws), {"planner": {"model": "glm-5.3-flash", "effort": None}})
+    p = config.resolve_config(str(ws), mode="orch-loop")
+    assert p["planner"]["model"] == "glm-5.3-flash"
+    assert p["planner"]["model_source"] == "project"
+    assert p["planner"]["effort"] == "xhigh"
+    assert p["planner"]["effort_source"] == "global"
+
+    # 4. Single-run override wins over project & global
+    o = config.resolve_config(
+        str(ws),
+        mode="orch-loop",
+        overrides={"executor": {"model": "haiku", "effort": "max"}},
+    )
+    assert o["executor"] == {
+        "model": "haiku",
+        "effort": "max",
+        "model_source": "override",
+        "effort_source": "override",
+    }
+
+
+def test_orchctl_config_and_init_cli(tmp_path: Path) -> None:
+    cfg_home = tmp_path / "global_cfg"
+    ws = tmp_path / "project"
+    ws.mkdir()
+
+    # Show defaults
+    res_show = _run_orchctl(["--workspace", str(ws), "config", "show"], cfg_home)
+    assert res_show.returncode == 0, res_show.stdout + res_show.stderr
+    show_data: Dict[str, Any] = json.loads(res_show.stdout)
+    assert show_data["planner"]["model"] == "inherit"
+    assert show_data["planner"]["effort"] == "high"
+    assert show_data["executor"]["model"] == "inherit"
+    assert show_data["executor"]["effort"] == "medium"
+
+    # Persist global config
+    res_set_g = _run_orchctl(
+        [
+            "--workspace",
+            str(ws),
+            "config",
+            "set",
+            "--scope",
+            "global",
+            "--planner",
+            "opus:max",
+            "--executor",
+            "sonnet:low",
+        ],
+        cfg_home,
+    )
+    assert res_set_g.returncode == 0, res_set_g.stdout + res_set_g.stderr
+    assert (cfg_home / "config.json").is_file()
+
+    # Persist project override
+    res_set_p = _run_orchctl(
+        [
+            "--workspace",
+            str(ws),
+            "config",
+            "set",
+            "--scope",
+            "project",
+            "--planner",
+            "glm-5.3-flash:high",
+        ],
+        cfg_home,
+    )
+    assert res_set_p.returncode == 0, res_set_p.stdout + res_set_p.stderr
+    assert (ws / ".orch" / "config.json").is_file()
+
+    # Init with single-run executor override records model_config in state.json & status
+    res_init = _run_orchctl(
+        [
+            "--workspace",
+            str(ws),
+            "init",
+            "--mode",
+            "orch-loop",
+            "--run-id",
+            "cfg-run-1",
+            "--executor",
+            "haiku:medium",
+        ],
+        cfg_home,
+    )
+    assert res_init.returncode == 0, res_init.stdout + res_init.stderr
+    init_state = json.loads(res_init.stdout)
+    assert init_state["model_config"]["planner"]["model"] == "glm-5.3-flash"
+    assert init_state["model_config"]["planner"]["model_source"] == "project"
+    assert init_state["model_config"]["executor"]["model"] == "haiku"
+    assert init_state["model_config"]["executor"]["model_source"] == "override"
+
+    res_status = _run_orchctl(["--workspace", str(ws), "status", "--run-id", "cfg-run-1"], cfg_home)
+    assert res_status.returncode == 0
+    assert json.loads(res_status.stdout)["model_config"] == init_state["model_config"]
+
+    # Reset all configs returns to defaults
+    res_reset = _run_orchctl(["--workspace", str(ws), "config", "reset", "--scope", "all"], cfg_home)
+    assert res_reset.returncode == 0
+    reset_data = json.loads(res_reset.stdout)
+    assert reset_data["resolved"]["planner"]["model"] == "inherit"
+    assert reset_data["resolved"]["planner"]["effort"] == "high"
+    assert not (cfg_home / "config.json").exists()
+    assert not (ws / ".orch" / "config.json").exists()
+
+    # Init without flags after closing previous run stays backward-compatible
+    _run_orchctl(["--workspace", str(ws), "close", "--run-id", "cfg-run-1"], cfg_home)
+    res_init_default = _run_orchctl(
+        ["--workspace", str(ws), "init", "--mode", "orch-loop", "--run-id", "cfg-run-2"],
+        cfg_home,
+    )
+    assert res_init_default.returncode == 0
+    default_state = json.loads(res_init_default.stdout)
+    assert default_state["model_config"]["planner"]["model"] == "inherit"
+    assert default_state["model_config"]["executor"]["effort"] == "medium"

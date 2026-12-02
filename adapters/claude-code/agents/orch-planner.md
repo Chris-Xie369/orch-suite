@@ -2,7 +2,8 @@
 name: orch-planner
 description: Read-only orchestration planner that explores codebases, locks test baselines, produces schema-compliant plans, and reviews completed execution evidence.
 tools: Read, Grep, Glob, Bash
-model: opus
+model: inherit
+effort: high
 ---
 
 # `orch-planner`

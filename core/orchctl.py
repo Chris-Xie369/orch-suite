@@ -12,7 +12,31 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from core import board, evidence, guard, ledger, router, teamwork, worktree  # noqa: E402
+from core import board, config, evidence, guard, ledger, router, teamwork, worktree  # noqa: E402
+
+
+def _build_role_overrides(
+    planner_spec: Optional[str],
+    executor_spec: Optional[str],
+    planner_effort: Optional[str],
+    executor_effort: Optional[str],
+) -> Dict[str, Dict[str, Optional[str]]]:
+    overrides: Dict[str, Dict[str, Optional[str]]] = {}
+    specs = {
+        "planner": (planner_spec, planner_effort),
+        "executor": (executor_spec, executor_effort),
+    }
+    for role, (spec, explicit_effort) in specs.items():
+        if spec is None and explicit_effort is None:
+            continue
+        model_val: Optional[str] = None
+        effort_val: Optional[str] = None
+        if spec is not None:
+            model_val, effort_val = config.parse_role_spec(spec)
+        if explicit_effort is not None:
+            effort_val = config.validate_effort(explicit_effort)
+        overrides[role] = {"model": model_val, "effort": effort_val}
+    return overrides
 
 
 def _print_json(data: Dict[str, Any]) -> None:
@@ -43,6 +67,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--lock-test", action="append", default=[], dest="locked_tests")
     p_init.add_argument("--allow-write", action="append", default=[], dest="allowed_write_paths")
     p_init.add_argument("--constraint", action="append", default=[], dest="negative_constraints")
+    p_init.add_argument("--planner", default=None, help="Planner model[:effort] override")
+    p_init.add_argument("--executor", default=None, help="Executor model[:effort] override")
+    p_init.add_argument("--planner-effort", default=None, help="Planner thinking effort override")
+    p_init.add_argument("--executor-effort", default=None, help="Executor thinking effort override")
+
+    p_cfg = sub.add_parser("config", help="Show, set, or reset role model/effort settings")
+    p_cfg.add_argument("action", nargs="?", default="show", choices=["show", "set", "reset"])
+    p_cfg.add_argument("--scope", default="global", choices=["global", "project", "all"])
+    p_cfg.add_argument("--mode", default=None, help="Optional mode key (e.g. orch-loop)")
+    p_cfg.add_argument("--planner", default=None, help="Planner model[:effort]")
+    p_cfg.add_argument("--executor", default=None, help="Executor model[:effort]")
+    p_cfg.add_argument("--planner-effort", default=None, help="Planner effort")
+    p_cfg.add_argument("--executor-effort", default=None, help="Executor effort")
 
     p_status = sub.add_parser("status", help="Show active run diagnostic status")
     p_status.add_argument("--run-id", default=None)
@@ -169,6 +206,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         if args.command == "init":
+            overrides = _build_role_overrides(
+                args.planner,
+                args.executor,
+                args.planner_effort,
+                args.executor_effort,
+            )
+            resolved_cfg = config.resolve_config(ws, mode=args.mode, overrides=overrides or None)
             run_ledger = ledger.init_run(
                 workspace=ws,
                 mode=args.mode,
@@ -177,11 +221,52 @@ def main(argv: Optional[List[str]] = None) -> int:
                 locked_tests=args.locked_tests,
                 allowed_write_paths=args.allowed_write_paths,
                 negative_constraints=args.negative_constraints,
+                model_config={
+                    "planner": resolved_cfg["planner"],
+                    "executor": resolved_cfg["executor"],
+                },
             )
             if args.locked_tests:
                 evidence.capture_baselines(Path(ws), run_ledger.run_dir, args.locked_tests)
             _print_json(run_ledger.load())
             return 0
+
+        if args.command == "config":
+            if args.mode is not None and args.mode not in ledger.VALID_MODES:
+                raise config.ConfigError(
+                    "Invalid mode '{0}'. Expected one of: {1}".format(
+                        args.mode, ", ".join(ledger.VALID_MODES)
+                    )
+                )
+            if args.action == "show":
+                overrides = _build_role_overrides(
+                    args.planner,
+                    args.executor,
+                    args.planner_effort,
+                    args.executor_effort,
+                )
+                _print_json(
+                    config.resolve_config(
+                        ws,
+                        mode=args.mode or "orch-loop",
+                        overrides=overrides or None,
+                    )
+                )
+                return 0
+            if args.action == "set":
+                if args.scope == "all":
+                    raise config.ConfigError("Config 'set' requires --scope global or --scope project (not 'all').")
+                updates = _build_role_overrides(
+                    args.planner,
+                    args.executor,
+                    args.planner_effort,
+                    args.executor_effort,
+                )
+                _print_json(config.update_config(args.scope, ws, updates, mode=args.mode))
+                return 0
+            if args.action == "reset":
+                _print_json(config.reset_config(args.scope, ws, mode=args.mode))
+                return 0
 
         if args.command == "status":
             run_ledger = _require_ledger(ws, args.run_id)
@@ -407,6 +492,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
     except (
+        config.ConfigError,
         ledger.LedgerError,
         board.BoardError,
         worktree.WorktreeError,

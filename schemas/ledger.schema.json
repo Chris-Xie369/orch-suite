@@ -166,6 +166,27 @@
         "stderr_sha256": { "type": "string" },
         "recorded_at": { "type": "string", "format": "date-time" }
       }
+    },
+    "model_config": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "planner": { "$ref": "#/$defs/resolved_role" },
+        "executor": { "$ref": "#/$defs/resolved_role" }
+      }
+    }
+  },
+  "$defs": {
+    "resolved_role": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "effort"],
+      "properties": {
+        "model": { "type": "string" },
+        "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max", "inherit"] },
+        "model_source": { "type": "string", "enum": ["default", "global", "project", "override"] },
+        "effort_source": { "type": "string", "enum": ["default", "global", "project", "override"] }
+      }
     }
   }
 }

@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core import ledger  # noqa: E402
+from core import config, ledger  # noqa: E402
 
 FORBIDDEN_NAME_PREFIXES = ("antigravity", "gemini", "claude", "cursor")
 PORTABLE_SKILL_FIELDS = frozenset(
@@ -176,7 +176,7 @@ def check_manifests(errors: List[str], notes: List[str]) -> None:
 
 
 def check_schemas(errors: List[str], notes: List[str]) -> None:
-    expected = ("ledger.schema.json", "plan.schema.json", "handoff.schema.json")
+    expected = ("ledger.schema.json", "plan.schema.json", "handoff.schema.json", "config.schema.json")
     for fname in expected:
         fpath = REPO_ROOT / "schemas" / fname
         if not fpath.is_file():
@@ -187,6 +187,16 @@ def check_schemas(errors: List[str], notes: List[str]) -> None:
         except Exception as exc:
             errors.append("Invalid JSON in schemas/{0}: {1}".format(fname, exc))
             continue
+        if fname == "config.schema.json":
+            efforts = tuple(
+                data.get("$defs", {})
+                .get("role_spec", {})
+                .get("properties", {})
+                .get("effort", {})
+                .get("enum", [])
+            )
+            if efforts != config.VALID_EFFORTS:
+                errors.append("config.schema.json effort enum out of sync with core/config.py.")
         if fname == "ledger.schema.json":
             props = data.get("properties", {})
             modes = tuple(props.get("active_mode", {}).get("enum", []))

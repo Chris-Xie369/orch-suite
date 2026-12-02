@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://orch-suite.dev/schemas/config.schema.json",
+  "title": "Orchestration Suite Model & Effort Configuration",
+  "description": "Configuration contract for ~/.orch-suite/config.json and .orch/config.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "roles": {
+      "$ref": "#/$defs/role_map"
+    },
+    "modes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orch-loop": { "$ref": "#/$defs/role_map" },
+        "orch-boost": { "$ref": "#/$defs/role_map" },
+        "orch-swarm": { "$ref": "#/$defs/role_map" },
+        "orch-teamwork": { "$ref": "#/$defs/role_map" }
+      }
+    }
+  },
+  "$defs": {
+    "role_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "effort": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "xhigh", "max", "inherit"]
+        }
+      }
+    },
+    "role_map": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "planner": { "$ref": "#/$defs/role_spec" },
+        "executor": { "$ref": "#/$defs/role_spec" }
+      }
+    }
+  }
+}

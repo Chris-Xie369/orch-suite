@@ -1,0 +1,300 @@
+"""Deterministic cross-host role model and thinking effort configuration."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+CONFIG_SCHEMA_VERSION = "1.0.0"
+
+VALID_ROLES: Tuple[str, ...] = ("planner", "executor")
+
+VALID_EFFORTS: Tuple[str, ...] = (
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "inherit",
+)
+
+DEFAULT_ROLE_CONFIG: Dict[str, Dict[str, str]] = {
+    "planner": {"model": "inherit", "effort": "high"},
+    "executor": {"model": "inherit", "effort": "medium"},
+}
+
+_MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._:/@+\[\]-]{1,128}$")
+
+
+class ConfigError(ValueError):
+    """Raised when configuration input or config JSON is invalid."""
+
+
+def global_config_path(home: Optional[Path] = None) -> Path:
+    """Return global user config path, respecting ORCH_SUITE_CONFIG_HOME override."""
+    if home is None:
+        env_home = os.environ.get("ORCH_SUITE_CONFIG_HOME", "").strip()
+        if env_home:
+            return Path(env_home).expanduser().resolve() / "config.json"
+        base_home = Path.home()
+    else:
+        base_home = home
+    return base_home.expanduser().resolve() / ".orch-suite" / "config.json"
+
+
+def project_config_path(workspace: str) -> Path:
+    """Return project-local config path under <workspace>/.orch/config.json."""
+    return Path(workspace).resolve() / ".orch" / "config.json"
+
+
+def validate_model_name(model: str) -> str:
+    """Validate and normalize an open model identifier."""
+    cleaned = str(model).strip()
+    if not cleaned or not _MODEL_NAME_RE.match(cleaned):
+        raise ConfigError(
+            "Invalid model name '{0}'. Must be 1-128 chars matching [A-Za-z0-9._:/@+[]-] without whitespace.".format(
+                model
+            )
+        )
+    return cleaned
+
+
+def validate_effort(effort: str) -> str:
+    """Validate and normalize a thinking effort level."""
+    cleaned = str(effort).strip().lower()
+    if cleaned not in VALID_EFFORTS:
+        raise ConfigError(
+            "Invalid effort '{0}'. Expected one of: {1}".format(
+                effort, ", ".join(VALID_EFFORTS)
+            )
+        )
+    return cleaned
+
+
+def parse_role_spec(spec: str) -> Tuple[Optional[str], Optional[str]]:
+    """Parse '<model>', '<model>:<effort>', or ':<effort>' safely."""
+    cleaned = str(spec).strip()
+    if not cleaned:
+        raise ConfigError("Role specification cannot be empty.")
+
+    if cleaned.startswith(":"):
+        effort_part = cleaned[1:].strip()
+        if not effort_part:
+            raise ConfigError("Missing effort after ':' in '{0}'.".format(spec))
+        return None, validate_effort(effort_part)
+
+    if ":" in cleaned:
+        prefix, suffix = cleaned.rsplit(":", 1)
+        if suffix.strip().lower() in VALID_EFFORTS:
+            if not prefix.strip():
+                raise ConfigError("Missing model name before ':{0}'.".format(suffix))
+            return validate_model_name(prefix), validate_effort(suffix)
+
+    return validate_model_name(cleaned), None
+
+
+def _atomic_write_json(path: Path, data: Dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    fd, tmp_name = tempfile.mkstemp(prefix=".tmp_cfg_", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, str(path))
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _read_config_file(path: Path) -> Dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ConfigError("Malformed JSON in config file '{0}': {1}".format(path, exc))
+    if not isinstance(raw, dict):
+        raise ConfigError("Config file '{0}' must contain a JSON object.".format(path))
+    return raw
+
+
+def _apply_role_layer(
+    resolved: Dict[str, Dict[str, str]],
+    layer: Any,
+    source_label: str,
+) -> None:
+    if layer is None:
+        return
+    if not isinstance(layer, dict):
+        raise ConfigError("Role mapping in {0} config must be an object.".format(source_label))
+    for role in VALID_ROLES:
+        entry = layer.get(role)
+        if entry is None:
+            continue
+        if not isinstance(entry, dict):
+            raise ConfigError(
+                "Entry for role '{0}' in {1} config must be an object.".format(role, source_label)
+            )
+        if entry.get("model") is not None:
+            resolved[role]["model"] = validate_model_name(str(entry["model"]))
+            resolved[role]["model_source"] = source_label
+        if entry.get("effort") is not None:
+            resolved[role]["effort"] = validate_effort(str(entry["effort"]))
+            resolved[role]["effort_source"] = source_label
+
+
+def resolve_config(
+    workspace: str,
+    mode: str = "orch-loop",
+    overrides: Optional[Dict[str, Dict[str, Optional[str]]]] = None,
+    home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Resolve effective planner/executor model & effort with strict 3-tier precedence."""
+    g_path = global_config_path(home=home)
+    p_path = project_config_path(workspace)
+
+    resolved: Dict[str, Dict[str, str]] = {
+        role: {
+            "model": DEFAULT_ROLE_CONFIG[role]["model"],
+            "effort": DEFAULT_ROLE_CONFIG[role]["effort"],
+            "model_source": "default",
+            "effort_source": "default",
+        }
+        for role in VALID_ROLES
+    }
+
+    g_data = _read_config_file(g_path)
+    _apply_role_layer(resolved, g_data.get("roles"), "global")
+    g_modes = g_data.get("modes")
+    if isinstance(g_modes, dict) and mode in g_modes:
+        _apply_role_layer(resolved, g_modes.get(mode), "global")
+
+    p_data = _read_config_file(p_path)
+    _apply_role_layer(resolved, p_data.get("roles"), "project")
+    p_modes = p_data.get("modes")
+    if isinstance(p_modes, dict) and mode in p_modes:
+        _apply_role_layer(resolved, p_modes.get(mode), "project")
+
+    if overrides:
+        _apply_role_layer(resolved, overrides, "override")
+
+    return {
+        "schema_version": CONFIG_SCHEMA_VERSION,
+        "mode": mode,
+        "planner": resolved["planner"],
+        "executor": resolved["executor"],
+        "sources": {
+            "global_path": str(g_path),
+            "global_exists": g_path.is_file(),
+            "project_path": str(p_path),
+            "project_exists": p_path.is_file(),
+        },
+    }
+
+
+def update_config(
+    scope: str,
+    workspace: str,
+    updates: Dict[str, Dict[str, Optional[str]]],
+    mode: Optional[str] = None,
+    home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Persist validated role/mode updates atomically to global or project config."""
+    if scope not in ("global", "project"):
+        raise ConfigError("Update scope must be 'global' or 'project', got '{0}'.".format(scope))
+
+    path = global_config_path(home=home) if scope == "global" else project_config_path(workspace)
+    data = _read_config_file(path)
+    if not data:
+        data = {"schema_version": CONFIG_SCHEMA_VERSION}
+    else:
+        data["schema_version"] = CONFIG_SCHEMA_VERSION
+
+    if mode:
+        modes = data.setdefault("modes", {})
+        if not isinstance(modes, dict):
+            raise ConfigError("Invalid 'modes' field in {0}.".format(path))
+        target = modes.setdefault(mode, {})
+    else:
+        target = data.setdefault("roles", {})
+
+    if not isinstance(target, dict):
+        raise ConfigError("Invalid role section in {0}.".format(path))
+
+    changed = False
+    for role in VALID_ROLES:
+        patch = updates.get(role)
+        if not patch:
+            continue
+        role_obj = target.setdefault(role, {})
+        if not isinstance(role_obj, dict):
+            raise ConfigError("Invalid role object for '{0}' in {1}.".format(role, path))
+        if patch.get("model") is not None:
+            role_obj["model"] = validate_model_name(str(patch["model"]))
+            changed = True
+        if patch.get("effort") is not None:
+            role_obj["effort"] = validate_effort(str(patch["effort"]))
+            changed = True
+
+    if not changed:
+        raise ConfigError("No planner or executor updates specified.")
+
+    _atomic_write_json(path, data)
+    effective_mode = mode or "orch-loop"
+    return {
+        "scope": scope,
+        "path": str(path),
+        "saved": data,
+        "resolved": resolve_config(workspace, mode=effective_mode, home=home),
+    }
+
+
+def reset_config(
+    scope: str,
+    workspace: str,
+    mode: Optional[str] = None,
+    home: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Reset global, project, or all config files (or a single mode override)."""
+    if scope not in ("global", "project", "all"):
+        raise ConfigError("Reset scope must be 'global', 'project', or 'all', got '{0}'.".format(scope))
+
+    targets: List[Path] = []
+    if scope in ("global", "all"):
+        targets.append(global_config_path(home=home))
+    if scope in ("project", "all"):
+        targets.append(project_config_path(workspace))
+
+    removed: List[str] = []
+    for path in targets:
+        if not path.is_file():
+            continue
+        if mode:
+            data = _read_config_file(path)
+            modes = data.get("modes")
+            if isinstance(modes, dict) and mode in modes:
+                del modes[mode]
+                if not modes:
+                    data.pop("modes", None)
+                if "roles" not in data and "modes" not in data:
+                    path.unlink()
+                else:
+                    _atomic_write_json(path, data)
+                removed.append("{0}#{1}".format(path, mode))
+        else:
+            path.unlink()
+            removed.append(str(path))
+
+    effective_mode = mode or "orch-loop"
+    return {
+        "scope": scope,
+        "removed": removed,
+        "resolved": resolve_config(workspace, mode=effective_mode, home=home),
+    }

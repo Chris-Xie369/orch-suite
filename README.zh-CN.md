@@ -56,11 +56,15 @@ python3 scripts/install.py doctor
 
 ```bash
 python3 core/orchctl.py route --prompt "排查工作线程池偶现死锁与竞态问题"
+python3 core/orchctl.py config show
+python3 core/orchctl.py config set --scope global --planner opus:high --executor sonnet:medium
 python3 core/orchctl.py init --mode orch-loop --lock-test tests/unit/test_target.py --allow-write src/target.py
 python3 core/orchctl.py phase --to EXECUTING --reason "计划已确认"
 python3 core/orchctl.py verify -- pytest tests/ -v
 python3 core/orchctl.py close --status COMPLETED --reason "已验证通过"
 ```
+
+在对话框中也可以直接通过 `/orch-suite:orchestrator config` 查看或持久化修改规划/执行模型与思考强度（如 `config set planner=glm-5.3-flash:high executor=glm-5.3-flash:low`），或单次运行传参覆盖（如 `/orch-suite:orchestrator sonnet:high haiku:low <任务>`）。内置采用厂商中立默认值（规划 `inherit/high`、执行 `inherit/medium`），优先级为：`单次传参 > 项目级 .orch/config.json > 全局 ~/.orch-suite/config.json > 默认值`。
 
 ## 验证与合规检查
 
