@@ -7,6 +7,9 @@
   },
   "license": "MIT",
   "skills": "../../skills",
-  "agents": "./agents",
+  "agents": [
+    "./agents/orch-planner.md",
+    "./agents/orch-executor.md"
+  ],
   "hooks": "./hooks/hooks.json"
 }
