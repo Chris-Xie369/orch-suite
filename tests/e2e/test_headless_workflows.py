@@ -321,7 +321,8 @@ def test_e2e_installer_full_antigravity_and_doctor(tmp_path: Path) -> None:
     )
     assert inst.returncode == 0
     summary = json.loads(inst.stdout)
-    assert len(summary["skills"]) == 5
+    assert len(summary["skills"]) == 6
+    assert "orchestrator" in summary["skills"]
     for expected in (
         "plugin.json",
         "hooks.json",
