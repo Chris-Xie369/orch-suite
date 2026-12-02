@@ -135,3 +135,10 @@ When `HALTED`:
 - Run `python3 core/orchctl.py status` to print the full diagnostic report.
 - Present the escalation history and blockers to the user; never clear or
   re-initialize a halted run without explicit user direction.
+
+## Model Selection (Optional Arguments)
+
+Users can optionally pass two model arguments when invoking `/orch-suite:orchestrator` (e.g. `/orch-suite:orchestrator sonnet haiku <task>`):
+
+- **No model arguments**: Use the configured defaults (`opus` for `orch-planner`, `sonnet` for `orch-executor`).
+- **Two model arguments** (`<planner_model> <executor_model>`): The first overrides the planning/review model (`orch-planner`) and the second overrides the execution model (`orch-executor`) for this run (valid values: `opus`, `sonnet`, `haiku`, `inherit`). Pass these overrides to the subagent `model` parameter when spawning `orch-planner` and `orch-executor`.
