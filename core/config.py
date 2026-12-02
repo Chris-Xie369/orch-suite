@@ -190,6 +190,7 @@ def resolve_config(
         "mode": mode,
         "planner": resolved["planner"],
         "executor": resolved["executor"],
+        "discovered_models": discover_host_models(home=home),
         "sources": {
             "global_path": str(g_path),
             "global_exists": g_path.is_file(),
@@ -197,6 +198,82 @@ def resolve_config(
             "project_exists": p_path.is_file(),
         },
     }
+
+
+def discover_host_models(home: Optional[Path] = None) -> List[Dict[str, Any]]:
+    """Discover real configured models from Claude Code / Codex host settings."""
+    if home is not None:
+        base_home = home.expanduser().resolve()
+    elif os.environ.get("ORCH_SUITE_CONFIG_HOME", "").strip():
+        return []
+    else:
+        base_home = Path.home().resolve()
+
+    env_map: Dict[str, str] = {}
+    claude_settings = base_home / ".claude" / "settings.json"
+    if claude_settings.is_file():
+        try:
+            raw = json.loads(claude_settings.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("env"), dict):
+                for k, v in raw["env"].items():
+                    if isinstance(v, str) and v.strip():
+                        env_map[str(k)] = v.strip()
+        except Exception:
+            pass
+
+    if home is None:
+        for k, v in os.environ.items():
+            if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) and v.strip():
+                env_map[k] = v.strip()
+
+    slots_order = (
+        ("opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"),
+        ("fable", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME"),
+        ("sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"),
+        ("haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"),
+        ("default", "ANTHROPIC_MODEL", ""),
+        ("subagent", "CLAUDE_CODE_SUBAGENT_MODEL", ""),
+    )
+
+    by_id: Dict[str, Dict[str, Any]] = {}
+    ordered_ids: List[str] = []
+
+    def _add_model(model_id: str, label: str, slot: str, host: str) -> None:
+        mid = model_id.strip()
+        if not mid:
+            return
+        if mid not in by_id:
+            by_id[mid] = {
+                "id": mid,
+                "label": label.strip() or mid,
+                "slots": [slot],
+                "host": host,
+            }
+            ordered_ids.append(mid)
+        else:
+            if slot not in by_id[mid]["slots"]:
+                by_id[mid]["slots"].append(slot)
+            if by_id[mid]["label"] == mid and label.strip() and label.strip() != mid:
+                by_id[mid]["label"] = label.strip()
+
+    for slot, model_key, name_key in slots_order:
+        mid = env_map.get(model_key, "")
+        if not mid:
+            continue
+        lbl = env_map.get(name_key, "") if name_key else ""
+        _add_model(mid, lbl or mid, slot, "claude-code")
+
+    codex_cfg = base_home / ".codex" / "config.toml"
+    if codex_cfg.is_file():
+        try:
+            text = codex_cfg.read_text(encoding="utf-8")
+            m_match = re.search(r'^\s*model\s*=\s*"([^"]+)"', text, flags=re.MULTILINE)
+            if m_match:
+                _add_model(m_match.group(1), m_match.group(1), "codex", "codex")
+        except Exception:
+            pass
+
+    return [by_id[mid] for mid in ordered_ids]
 
 
 def update_config(
@@ -397,16 +474,29 @@ def run_config_wizard(
 
     cur_p = current["planner"]
     cur_e = current["executor"]
+    discovered = list(current.get("discovered_models") or [])
+
+    def _build_model_menu_options(cur_model: str) -> List[Tuple[str, str]]:
+        opts: List[Tuple[str, str]] = [
+            ("keep current ({0})".format(cur_model), ""),
+            ("inherit (follow active session)", "inherit"),
+        ]
+        if discovered:
+            for item in discovered:
+                slots_str = "/".join(item.get("slots") or [])
+                lbl = item.get("label") or item["id"]
+                if lbl != item["id"]:
+                    text = "{0} [{1}] ({2})".format(lbl, item["id"], slots_str)
+                else:
+                    text = "{0} ({1})".format(item["id"], slots_str)
+                opts.append((text, item["id"]))
+        else:
+            opts.extend([("opus", "opus"), ("sonnet", "sonnet"), ("haiku", "haiku")])
+        return opts
 
     p_model = _prompt_menu_choice(
         "Planner model:",
-        [
-            ("keep current ({0})".format(cur_p["model"]), ""),
-            ("inherit (follow active session)", "inherit"),
-            ("opus", "opus"),
-            ("sonnet", "sonnet"),
-            ("haiku", "haiku"),
-        ],
+        _build_model_menu_options(cur_p["model"]),
         default_key="1",
         input_fn=input_fn,
         output_fn=output_fn,
@@ -436,13 +526,7 @@ def run_config_wizard(
 
     e_model = _prompt_menu_choice(
         "Executor model:",
-        [
-            ("keep current ({0})".format(cur_e["model"]), ""),
-            ("inherit (follow active session)", "inherit"),
-            ("sonnet", "sonnet"),
-            ("haiku", "haiku"),
-            ("opus", "opus"),
-        ],
+        _build_model_menu_options(cur_e["model"]),
         default_key="1",
         input_fn=input_fn,
         output_fn=output_fn,

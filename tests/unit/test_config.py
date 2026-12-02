@@ -218,7 +218,7 @@ def test_config_wizard_and_cli_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert res_exit["action"] == "noop"
 
     # 2. Save custom global planner & executor via wizard
-    answers_save = iter(["1", "glm-5.3-flash", "4", "4", "3"])
+    answers_save = iter(["1", "glm-5.3-flash", "4", "5", "3"])
     res_save = config.run_config_wizard(
         str(ws),
         input_fn=lambda _p: next(answers_save),
@@ -245,4 +245,66 @@ def test_config_wizard_and_cli_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert not (cfg_home / "config.json").exists()
+
+
+def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
+    fake_home = tmp_path / "fake_home"
+    (fake_home / ".claude").mkdir(parents=True)
+    (fake_home / ".claude" / "settings.json").write_text(
+        json.dumps(
+            {
+                "env": {
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "glm-5.3[1M]",
+                    "ANTHROPIC_DEFAULT_FABLE_MODEL": "glm-5.4[1m]",
+                    "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME": "glm-5.4",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-5.3-flash[1M]",
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "glm-5.3-flash",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "glm-5.3-flash[1M]",
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "glm-5.3-flash",
+                    "ANTHROPIC_MODEL": "glm-5.3-flash[1M]",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (fake_home / ".codex").mkdir(parents=True)
+    (fake_home / ".codex" / "config.toml").write_text(
+        'model = "gpt-5.4"\nmodel_reasoning_effort = "medium"\n',
+        encoding="utf-8",
+    )
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    discovered = config.discover_host_models(home=fake_home)
+    assert [m["id"] for m in discovered] == [
+        "glm-5.3[1M]",
+        "glm-5.4[1m]",
+        "glm-5.3-flash[1M]",
+        "gpt-5.4",
+    ]
+    assert discovered[1]["label"] == "glm-5.4"
+    assert discovered[1]["slots"] == ["fable"]
+    assert discovered[2]["slots"] == ["sonnet", "haiku", "default"]
+
+    # Wizard menus for BOTH planner and executor start at 3..6 with discovered models:
+    # 1=keep current, 2=inherit, 3=glm-5.3[1M], 4=glm-5.4[1m], 5=glm-5.3-flash[1M], 6=gpt-5.4
+    rendered: List[str] = []
+    answers = iter(["1", "4", "3", "5", "3"])  # global, planner=glm-5.4[1m]:max, executor=glm-5.3-flash[1M]:low
+    res = config.run_config_wizard(
+        str(ws),
+        home=fake_home,
+        input_fn=lambda _p: next(answers),
+        output_fn=rendered.append,
+    )
+    assert res["action"] == "updated"
+    resolved = res["result"]["resolved"]
+    assert resolved["planner"]["model"] == "glm-5.4[1m]"
+    assert resolved["planner"]["effort"] == "max"
+    assert resolved["executor"]["model"] == "glm-5.3-flash[1M]"
+    assert resolved["executor"]["effort"] == "low"
+    menu_blob = "\n".join(rendered)
+    assert "glm-5.4 [glm-5.4[1m]] (fable)" in menu_blob
+    assert "glm-5.3[1M] (opus)" in menu_blob
+
 

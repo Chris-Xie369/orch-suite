@@ -4,6 +4,23 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to `orch-suite` are documented in this file.
 
+## [0.2.0] - 2026-12-02
+
+### Added
+- **Cross-Host Role Model & Thinking Effort Configuration (`core/config.py`, `schemas/config.schema.json`)**:
+  - Added 3-tier precedence resolution: single-run command override `>` project config (`.orch/config.json`) `>` global user config (`~/.orch-suite/config.json`) `>` vendor-neutral defaults (`planner: inherit/high`, `executor: inherit/medium`).
+  - Added `orchctl.py config show/set/reset/ui` subcommands and `--planner`, `--executor`, `--planner-effort`, `--executor-effort` flags on `orchctl.py init`.
+  - Added `discover_host_models()` to automatically discover real configured models from Claude Code (`~/.claude/settings.json` / env) and Codex (`~/.codex/config.toml`).
+  - Added zero-LLM interactive terminal configuration wizard (`orchctl.py config ui`) and optional `model_config` ledger recording in `state.json` & `orchctl.py status`.
+  - Updated `/orch-suite:orchestrator config` to present symmetric, dynamically discovered Planner and Executor menus with the current saved configuration highlighted.
+
+### Changed
+- **Shortened Portable Skill Names**: Renamed skill entries to `route`, `orchestrator`, `boost`, `swarm`, and `teamwork` (removing redundant `orch-` prefixes while preserving internal ledger mode IDs).
+- **Vendor-Neutral Agent Defaults**: Updated Claude Code `orch-planner` and `orch-executor` subagent defaults to `model: inherit` with `effort: high` / `medium`, and added automatic plugin-root `orchctl.py` path discovery in `skills/orchestrator/SKILL.md` for external workspaces.
+
+### Fixed
+- **Claude Code Marketplace Loading**: Inlined lifecycle hooks inside `.claude-plugin/marketplace.json` so marketplace installation cleanly loads `Skills(5)`, `Agents(2)`, and `Hooks(4)`.
+
 ## [0.1.0] - 2026-12-01
 
 ### Added

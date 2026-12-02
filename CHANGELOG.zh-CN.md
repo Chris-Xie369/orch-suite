@@ -4,6 +4,23 @@
 
 本文件记录 `orch-suite` 的所有重要变更。
 
+## [0.2.0] - 2026-12-02
+
+### 新增
+- **跨宿主规划/执行模型与思考强度配置体系（`core/config.py`、`schemas/config.schema.json`）**：
+  - 支持严格三级优先级：`单次传参 > 项目级 .orch/config.json > 全局 ~/.orch-suite/config.json > 厂商中立默认值`（规划 `inherit/high`、执行 `inherit/medium`）。
+  - 在 `core/orchctl.py` 新增 `config show/set/reset/ui` 子命令，以及 `init` 的 `--planner`、`--executor`、`--planner-effort`、`--executor-effort` 参数。
+  - 新增 `discover_host_models()` 自动发现宿主真实配置的模型列表（读取 Claude Code `~/.claude/settings.json` / 环境变量与 Codex `~/.codex/config.toml`）。
+  - 新增零大模型消耗的终端交互配置向导（`orchctl.py config ui`），并将每次运行生效的 `model_config` 记录入 `state.json` 与 `orchctl.py status`。
+  - 优化 `/orch-suite:orchestrator config` 对话框交互菜单，基于真实模型列表提供规划/执行完全对称的选择体验，并高亮当前生效配置。
+
+### 变更
+- **精简技能命名**：将技能入口统一精简为 `route`、`orchestrator`、`boost`、`swarm`、`teamwork`（移除冒号后的冗余 `orch-` 前缀，同时保持底层账本模式 ID 不变）。
+- **厂商中立默认配置与外部项目路径自发现**：将 Claude Code `orch-planner` / `orch-executor` 子代理默认模型调整为 `inherit`（分别搭配 `effort: high` / `medium`），并在 `skills/orchestrator/SKILL.md` 增加插件根目录 `orchctl.py` 自动定位逻辑。
+
+### 修复
+- **Claude Code 插件市场加载**：将 `.claude-plugin/marketplace.json` 中的生命周期 Hook 改为内联对象，修复 `Hook load failed` 问题并稳定加载 `Skills(5)`、`Agents(2)` 与 `Hooks(4)`。
+
 ## [0.1.0] - 2026-12-01
 
 ### 新增
