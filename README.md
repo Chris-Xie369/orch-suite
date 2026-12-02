@@ -6,7 +6,7 @@ A vendor-neutral, cross-platform multi-agent orchestration skill suite built on 
 
 ## Architecture
 
-1. **Portable Skill Layer (`skills/`)**: Five core composable skills plus the [`orchestrator`](skills/orchestrator/SKILL.md) alias for `orch-loop`, strictly conforming to the 6 portable `agentskills.io` YAML frontmatter fields (`<= 500` lines each).
+1. **Portable Skill Layer (`skills/`)**: Five composable skills strictly conforming to the 6 portable `agentskills.io` YAML frontmatter fields (`<= 500` lines each).
 2. **Deterministic Core (`core/`)**: Pure Python 3.8+ standard-library modules (zero third-party runtime dependencies) governing run mutex locks, ledger counters, hard circuit breakers, AST/diff test anti-tampering, SQLite WAL message boards, Git Worktree wave isolation, four-gate milestone auditing, and four-host hook wire protocols.
 3. **Platform Adapters (`adapters/` & root `plugin.json`/`hooks.json`)**: Thin native mappings for Antigravity, Claude Code, Codex CLI, OpenCode, and Hermes-Agent.
 
@@ -15,7 +15,7 @@ A vendor-neutral, cross-platform multi-agent orchestration skill suite built on 
 | Skill | Role | Core Guarantees |
 | :--- | :--- | :--- |
 | [`orch-route`](skills/orch-route/SKILL.md) | Bilingual intent router | Routes prompts to `direct`, `orch-loop`, `orch-boost`, `orch-swarm`, or `orch-teamwork` (`core/router.py`). |
-| [`orch-loop`](skills/orch-loop/SKILL.md) (alias: [`orchestrator`](skills/orchestrator/SKILL.md)) | Dual-role planning & execution loop | Read-only `PLANNING`, scoped `EXECUTING`, 5 automatic replan triggers, `max_escalations = 3` circuit breaker. |
+| [`orchestrator`](skills/orchestrator/SKILL.md) (mode: `orch-loop`) | Dual-role planning & execution loop | Read-only `PLANNING`, scoped `EXECUTING`, 5 automatic replan triggers, `max_escalations = 3` circuit breaker. |
 | [`orch-boost`](skills/orch-boost/SKILL.md) | Vertical adversarial pipeline | `DeepInvestigator` / `DeepCoder` tracks, baseline locks, red-team rounds capped at `max_challenge_rounds = 3`. |
 | [`orch-swarm`](skills/orch-swarm/SKILL.md) | Horizontal shared-board parallelism | Non-coding commander, static import Wave 0/1 split, `.parallel-lock.json`, Git Worktrees, SQLite WAL board, `@verifier` (`max_verifier_rejections = 2`) & `@monitor`. |
 | [`orch-teamwork`](skills/orch-teamwork/SKILL.md) | Long-horizon milestone delivery | Immutable `scope_lock.json`, four independent audit gates, `development`/`demo`/`benchmark` integrity tiers, compact handoffs. |

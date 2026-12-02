@@ -23,7 +23,7 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
             "--host",
             "claude-code",
             "--skills",
-            "orch-loop,orch-boost",
+            "orchestrator,orch-boost",
             "--dest",
             str(dry_dest),
             "--dry-run",
@@ -45,7 +45,7 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
             "--host",
             "claude-code",
             "--skills",
-            "orch-loop,orch-boost",
+            "orchestrator,orch-boost",
             "--dest",
             str(cc_dest),
         ],
@@ -55,7 +55,7 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
         check=False,
     )
     assert cc_proc.returncode == 0
-    assert (cc_dest / "skills" / "orch-loop" / "SKILL.md").is_file()
+    assert (cc_dest / "skills" / "orchestrator" / "SKILL.md").is_file()
     assert (cc_dest / "skills" / "orch-boost" / "SKILL.md").is_file()
     assert not (cc_dest / "skills" / "orch-swarm").exists()
     assert (cc_dest / "core" / "guard.py").is_file()
@@ -109,7 +109,7 @@ def test_install_antigravity_bundle_passes_agy_strict_validate(tmp_path: Path) -
         "rules/AGENTS.md",
         "assets/logo.svg",
         "core/guard.py",
-        "skills/orch-loop/SKILL.md",
+        "skills/orchestrator/SKILL.md",
     ):
         assert (agy_dest / expected).is_file()
 

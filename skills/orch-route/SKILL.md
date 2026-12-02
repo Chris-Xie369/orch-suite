@@ -51,7 +51,7 @@ The classifier emits JSON with `target`, optional `boost_track`, `confidence`,
 | Target | When Selected | Action |
 | :--- | :--- | :--- |
 | `direct` | Pure Q&A, explanations, status checks, single-line typo edits | Answer or edit directly without initializing `.orch/` |
-| `orch-loop` | Scoped feature/fix needing plan-execute-verify & replan triggers | Load `skills/orch-loop/SKILL.md` |
+| `orch-loop` | Scoped feature/fix needing plan-execute-verify & replan triggers | Load `skills/orchestrator/SKILL.md` |
 | `orch-boost` | Flaky/race/deadlock/memory-leak bugs (`DeepInvestigator`) or adversarial/high-risk engineering (`DeepCoder`) | Load `skills/orch-boost/SKILL.md` |
 | `orch-swarm` | Independent multi-file/module fan-out with worktrees & shared board | Hand off to `orch-swarm` (or split into scoped loops until Milestone 3) |
 | `orch-teamwork` | Multi-milestone, multi-day, or four-gate audited delivery | Hand off to `orch-teamwork` (or track milestone-by-milestone) |

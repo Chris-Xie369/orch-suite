@@ -4,11 +4,10 @@
     "AGENTS.md",
     "../../rules/AGENTS.md",
     "../../skills/orch-route/SKILL.md",
-    "../../skills/orch-loop/SKILL.md",
+    "../../skills/orchestrator/SKILL.md",
     "../../skills/orch-boost/SKILL.md",
     "../../skills/orch-swarm/SKILL.md",
-    "../../skills/orch-teamwork/SKILL.md",
-    "../../skills/orchestrator/SKILL.md"
+    "../../skills/orch-teamwork/SKILL.md"
   ],
   "agent": {
     "orch-planner": {
