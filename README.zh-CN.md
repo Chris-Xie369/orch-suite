@@ -24,6 +24,16 @@
 
 ### 安装部署
 
+**Agent 内官方一键安装（推荐）：**
+```text
+# 在 Claude Code 对话框内直接执行
+/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+
+# 或使用 Antigravity CLI 安装
+agy plugin install https://github.com/Chris-Xie369/orch-suite
+```
+
+**使用 `scripts/install.py` 本地安装：**
 ```bash
 # 预演安装（不写入磁盘）
 python3 scripts/install.py install --host claude-code --skills orch-loop,orch-boost --dry-run

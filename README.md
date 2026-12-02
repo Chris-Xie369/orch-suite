@@ -24,6 +24,16 @@ A vendor-neutral, cross-platform multi-agent orchestration skill suite built on 
 
 ### Install
 
+**Official In-Agent Install (Recommended):**
+```text
+# Inside Claude Code
+/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+
+# Or via Antigravity CLI
+agy plugin install https://github.com/Chris-Xie369/orch-suite
+```
+
+**Via `scripts/install.py`:**
 ```bash
 # Preview installation without modifying disk
 python3 scripts/install.py install --host claude-code --skills orch-loop,orch-boost --dry-run

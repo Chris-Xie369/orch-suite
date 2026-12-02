@@ -1,0 +1,28 @@
+{
+  "name": "orch-suite-marketplace",
+  "owner": {
+    "name": "Chris-Xie369"
+  },
+  "metadata": {
+    "description": "Official marketplace for orch-suite cross-platform multi-agent orchestration skill suite."
+  },
+  "plugins": [
+    {
+      "name": "orch-suite",
+      "source": "./",
+      "strict": false,
+      "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and five composable skills.",
+      "version": "0.1.0",
+      "author": {
+        "name": "orch-suite contributors"
+      },
+      "license": "MIT",
+      "skills": "./skills",
+      "agents": [
+        "./adapters/claude-code/agents/orch-planner.md",
+        "./adapters/claude-code/agents/orch-executor.md"
+      ],
+      "hooks": "./adapters/claude-code/hooks/hooks.marketplace.json"
+    }
+  ]
+}
