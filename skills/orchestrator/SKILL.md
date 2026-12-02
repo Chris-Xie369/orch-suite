@@ -12,7 +12,7 @@ metadata:
   version: "0.1.0"
   mode: orch-loop
   schema_version: "1.0.0"
-allowed-tools: Bash Read Grep Glob Edit Write
+allowed-tools: Bash Read Grep Glob Edit Write AskUserQuestion
 ---
 
 # `orchestrator`: Dual-Model Bidirectional Planning & Execution Loop
@@ -53,7 +53,15 @@ Built-in vendor-neutral defaults are `planner: inherit (effort=high)` and `execu
 
 ### 1. Chat-Based Config Inspection & Persistence (No Manual File Edits)
 Never tell the user to manually edit config files. Execute via `orchctl.py config`:
-- `/orch-suite:orchestrator config` → run `python3 "$ORCHCTL" config show` and display effective `planner`/`executor` models, efforts, and sources (`override`/`project`/`global`/`default`).
+- `/orch-suite:orchestrator config` (without `set` or `reset`):
+  1. Run `python3 "$ORCHCTL" config show` and briefly display the current effective `planner`/`executor` models, efforts, and sources (`override`/`project`/`global`/`default`).
+  2. **MUST immediately launch the host's native interactive selection menu** (`AskUserQuestion` on Claude Code, `ask_question` on Antigravity; only fall back to numbered text options if the host has no interactive selector tool) — never stop after printing a static table asking the user to type commands.
+  3. Present up to 4 interactive questions (3–4 options each; the UI's built-in `Other` option accepts any custom/third-party model ID such as `glm-5.3-flash`):
+     - **Scope / Action**: `Global (~/.orch-suite/config.json)` | `Project (.orch/config.json)` | `Reset to defaults` | `View only (no changes)`
+     - **Planner model**: `inherit (follow active session)` | `opus` | `sonnet` | `haiku` *(Other = any custom model ID)*
+     - **Planner effort**: `high (Recommended)` | `max` | `medium` | `low` *(Other = `xhigh` or `inherit`)*
+     - **Executor model & effort**: `inherit:medium (Recommended)` | `sonnet:medium` | `haiku:low` | `Customize executor separately` *(Other = `<model>:<effort>`, e.g. `glm-5.3-flash:low`)*
+  4. Immediately apply the selection via `python3 "$ORCHCTL" config set ...` (or `reset`; if `Customize executor separately` is chosen, ask one 2-question follow-up for executor model and executor effort) and print the updated effective table.
 - `/orch-suite:orchestrator config set ...` or natural-language requests (e.g. "remember my global planner as opus:high and executor as sonnet:medium") → parse flags (`--scope global|project`, default `global`, optional `--mode orch-loop`, `--planner <model[:effort]>`, `--executor <model[:effort]>`, `--planner-effort`, `--executor-effort`) and run `python3 "$ORCHCTL" config set ...`.
 - `/orch-suite:orchestrator config reset [--global|--project|--all]` → run `python3 "$ORCHCTL" config reset --scope <scope>`.
 
