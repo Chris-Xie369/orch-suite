@@ -57,6 +57,7 @@ python3 scripts/install.py doctor
 ```bash
 python3 core/orchctl.py route --prompt "Debug intermittent race condition in worker queue"
 python3 core/orchctl.py config show
+python3 core/orchctl.py config ui
 python3 core/orchctl.py config set --scope global --planner opus:high --executor sonnet:medium
 python3 core/orchctl.py init --mode orch-loop --lock-test tests/unit/test_target.py --allow-write src/target.py
 python3 core/orchctl.py phase --to EXECUTING --reason "Plan approved"

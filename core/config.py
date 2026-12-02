@@ -298,3 +298,195 @@ def reset_config(
         "removed": removed,
         "resolved": resolve_config(workspace, mode=effective_mode, home=home),
     }
+
+
+def _print_resolved_table(resolved: Dict[str, Any], output_fn: Any) -> None:
+    output_fn("")
+    output_fn("Current effective orchestrator config (mode={0}):".format(resolved["mode"]))
+    for role in VALID_ROLES:
+        entry = resolved[role]
+        output_fn(
+            "  - {0:<8} model={1} ({2})  effort={3} ({4})".format(
+                role + ":",
+                entry["model"],
+                entry["model_source"],
+                entry["effort"],
+                entry["effort_source"],
+            )
+        )
+    output_fn("")
+
+
+def _prompt_menu_choice(
+    title: str,
+    options: List[Tuple[str, str]],
+    default_key: str,
+    input_fn: Any,
+    output_fn: Any,
+    allow_custom: bool = False,
+    validator: Any = None,
+) -> Optional[str]:
+    output_fn(title)
+    for idx, (label, _val) in enumerate(options, 1):
+        suffix = " [default]" if str(idx) == default_key else ""
+        output_fn("  {0}) {1}{2}".format(idx, label, suffix))
+    hint = "Select [1-{0}] or enter custom value".format(len(options)) if allow_custom else "Select [1-{0}]".format(len(options))
+    while True:
+        try:
+            raw = str(input_fn("{0} (default {1}): ".format(hint, default_key))).strip()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        choice = raw or default_key
+        if choice.isdigit():
+            idx_num = int(choice)
+            if 1 <= idx_num <= len(options):
+                return options[idx_num - 1][1]
+        if allow_custom and raw:
+            try:
+                return validator(raw) if validator is not None else raw
+            except ConfigError as exc:
+                output_fn("Invalid input: {0}".format(exc))
+                continue
+        output_fn("Please enter a number between 1 and {0}.".format(len(options)))
+
+
+def run_config_wizard(
+    workspace: str,
+    mode: Optional[str] = None,
+    home: Optional[Path] = None,
+    input_fn: Any = input,
+    output_fn: Any = print,
+) -> Dict[str, Any]:
+    """Zero-LLM interactive terminal wizard for role model and effort settings."""
+    effective_mode = mode or "orch-loop"
+    current = resolve_config(workspace, mode=effective_mode, home=home)
+    _print_resolved_table(current, output_fn)
+
+    action = _prompt_menu_choice(
+        "Choose action / target scope:",
+        [
+            ("Global (~/.orch-suite/config.json)", "global"),
+            ("Project (.orch/config.json)", "project"),
+            ("Reset config to defaults", "reset"),
+            ("Exit (no changes)", "exit"),
+        ],
+        default_key="1",
+        input_fn=input_fn,
+        output_fn=output_fn,
+    )
+    if action in (None, "exit"):
+        return {"action": "noop", "resolved": current}
+
+    if action == "reset":
+        reset_scope = _prompt_menu_choice(
+            "Reset which config scope?",
+            [
+                ("Global (~/.orch-suite/config.json)", "global"),
+                ("Project (.orch/config.json)", "project"),
+                ("All (global + project)", "all"),
+            ],
+            default_key="3",
+            input_fn=input_fn,
+            output_fn=output_fn,
+        )
+        if reset_scope is None:
+            return {"action": "noop", "resolved": current}
+        res = reset_config(reset_scope, workspace, mode=mode, home=home)
+        _print_resolved_table(res["resolved"], output_fn)
+        return {"action": "reset", "result": res}
+
+    cur_p = current["planner"]
+    cur_e = current["executor"]
+
+    p_model = _prompt_menu_choice(
+        "Planner model:",
+        [
+            ("keep current ({0})".format(cur_p["model"]), ""),
+            ("inherit (follow active session)", "inherit"),
+            ("opus", "opus"),
+            ("sonnet", "sonnet"),
+            ("haiku", "haiku"),
+        ],
+        default_key="1",
+        input_fn=input_fn,
+        output_fn=output_fn,
+        allow_custom=True,
+        validator=validate_model_name,
+    )
+    if p_model is None:
+        return {"action": "noop", "resolved": current}
+
+    p_effort = _prompt_menu_choice(
+        "Planner effort:",
+        [
+            ("keep current ({0})".format(cur_p["effort"]), ""),
+            ("high", "high"),
+            ("max", "max"),
+            ("xhigh", "xhigh"),
+            ("medium", "medium"),
+            ("low", "low"),
+            ("inherit", "inherit"),
+        ],
+        default_key="1",
+        input_fn=input_fn,
+        output_fn=output_fn,
+    )
+    if p_effort is None:
+        return {"action": "noop", "resolved": current}
+
+    e_model = _prompt_menu_choice(
+        "Executor model:",
+        [
+            ("keep current ({0})".format(cur_e["model"]), ""),
+            ("inherit (follow active session)", "inherit"),
+            ("sonnet", "sonnet"),
+            ("haiku", "haiku"),
+            ("opus", "opus"),
+        ],
+        default_key="1",
+        input_fn=input_fn,
+        output_fn=output_fn,
+        allow_custom=True,
+        validator=validate_model_name,
+    )
+    if e_model is None:
+        return {"action": "noop", "resolved": current}
+
+    e_effort = _prompt_menu_choice(
+        "Executor effort:",
+        [
+            ("keep current ({0})".format(cur_e["effort"]), ""),
+            ("medium", "medium"),
+            ("low", "low"),
+            ("high", "high"),
+            ("xhigh", "xhigh"),
+            ("max", "max"),
+            ("inherit", "inherit"),
+        ],
+        default_key="1",
+        input_fn=input_fn,
+        output_fn=output_fn,
+    )
+    if e_effort is None:
+        return {"action": "noop", "resolved": current}
+
+    updates: Dict[str, Dict[str, Optional[str]]] = {}
+    if p_model or p_effort:
+        updates["planner"] = {
+            "model": p_model or None,
+            "effort": p_effort or None,
+        }
+    if e_model or e_effort:
+        updates["executor"] = {
+            "model": e_model or None,
+            "effort": e_effort or None,
+        }
+
+    if not updates:
+        output_fn("No changes selected.")
+        return {"action": "noop", "resolved": current}
+
+    res = update_config(action, workspace, updates, mode=mode, home=home)
+    _print_resolved_table(res["resolved"], output_fn)
+    return {"action": "updated", "result": res}
+

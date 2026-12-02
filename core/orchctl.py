@@ -72,8 +72,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--planner-effort", default=None, help="Planner thinking effort override")
     p_init.add_argument("--executor-effort", default=None, help="Executor thinking effort override")
 
-    p_cfg = sub.add_parser("config", help="Show, set, or reset role model/effort settings")
-    p_cfg.add_argument("action", nargs="?", default="show", choices=["show", "set", "reset"])
+    p_cfg = sub.add_parser("config", help="Show, set, reset, or run interactive UI for role settings")
+    p_cfg.add_argument("action", nargs="?", default="show", choices=["show", "set", "reset", "ui"])
     p_cfg.add_argument("--scope", default="global", choices=["global", "project", "all"])
     p_cfg.add_argument("--mode", default=None, help="Optional mode key (e.g. orch-loop)")
     p_cfg.add_argument("--planner", default=None, help="Planner model[:effort]")
@@ -266,6 +266,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 0
             if args.action == "reset":
                 _print_json(config.reset_config(args.scope, ws, mode=args.mode))
+                return 0
+            if args.action == "ui":
+                config.run_config_wizard(ws, mode=args.mode)
                 return 0
 
         if args.command == "status":

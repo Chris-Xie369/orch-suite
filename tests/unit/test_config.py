@@ -200,3 +200,49 @@ def test_orchctl_config_and_init_cli(tmp_path: Path) -> None:
     default_state = json.loads(res_init_default.stdout)
     assert default_state["model_config"]["planner"]["model"] == "inherit"
     assert default_state["model_config"]["executor"]["effort"] == "medium"
+
+
+def test_config_wizard_and_cli_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg_home = tmp_path / "global_cfg"
+    monkeypatch.setenv("ORCH_SUITE_CONFIG_HOME", str(cfg_home))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    # 1. Exit without changes
+    answers_exit = iter(["4"])
+    res_exit = config.run_config_wizard(
+        str(ws),
+        input_fn=lambda _p: next(answers_exit),
+        output_fn=lambda _m: None,
+    )
+    assert res_exit["action"] == "noop"
+
+    # 2. Save custom global planner & executor via wizard
+    answers_save = iter(["1", "glm-5.3-flash", "4", "4", "3"])
+    res_save = config.run_config_wizard(
+        str(ws),
+        input_fn=lambda _p: next(answers_save),
+        output_fn=lambda _m: None,
+    )
+    assert res_save["action"] == "updated"
+    resolved = res_save["result"]["resolved"]
+    assert resolved["planner"]["model"] == "glm-5.3-flash"
+    assert resolved["planner"]["effort"] == "xhigh"
+    assert resolved["executor"]["model"] == "haiku"
+    assert resolved["executor"]["effort"] == "low"
+
+    # 3. Reset all via CLI subprocess `orchctl.py config ui`
+    env = dict(os.environ)
+    env["ORCH_SUITE_CONFIG_HOME"] = str(cfg_home)
+    proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "core" / "orchctl.py"), "--workspace", str(ws), "config", "ui"],
+        input="3\n3\n",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert not (cfg_home / "config.json").exists()
+
