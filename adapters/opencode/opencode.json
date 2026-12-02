@@ -7,7 +7,8 @@
     "../../skills/orch-loop/SKILL.md",
     "../../skills/orch-boost/SKILL.md",
     "../../skills/orch-swarm/SKILL.md",
-    "../../skills/orch-teamwork/SKILL.md"
+    "../../skills/orch-teamwork/SKILL.md",
+    "../../skills/orchestrator/SKILL.md"
   ],
   "agent": {
     "orch-planner": {
