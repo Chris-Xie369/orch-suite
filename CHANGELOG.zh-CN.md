@@ -4,6 +4,12 @@
 
 本文件记录 `orch-suite` 的所有重要变更。
 
+## [0.2.2] - 2026-12-03
+
+### 变更
+- **宿主感知的真实模型与思考强度发现**：重构 `core/config.py` 中的 `discover_host_models()` 与 `resolve_config()`（并在 `orchctl.py config` 新增 `--host`），自动识别当前宿主并仅读取该宿主实时配置的模型列表及其真实支持的思考强度档位（兼容 `maxEffortLevel`、Codex `[profiles.*]` 及无独立强度参数的宿主）。
+- **全面清除厂商与具体 Agent 模型硬编码**：彻底删除配置向导中硬编码的 `opus`/`sonnet`/`haiku` 兜底选项，并清理 `skills/orchestrator/SKILL.md` 及中英文 README 中的特定厂商模型硬编码；思考强度选项改为随所选宿主与模型动态联动。
+
 ## [0.2.1] - 2026-12-02
 
 ### 变更

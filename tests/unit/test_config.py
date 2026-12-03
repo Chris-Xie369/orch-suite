@@ -217,19 +217,25 @@ def test_config_wizard_and_cli_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     )
     assert res_exit["action"] == "noop"
 
-    # 2. Save custom global planner & executor via wizard
-    answers_save = iter(["1", "glm-5.3-flash", "4", "5", "3"])
+    # 2. Save custom global planner & executor via wizard (no hardcoded opus/sonnet/haiku fallback)
+    rendered_generic: List[str] = []
+    answers_save = iter(["1", "custom-planner", "5", "custom-executor", "2"])
     res_save = config.run_config_wizard(
         str(ws),
+        host="generic",
         input_fn=lambda _p: next(answers_save),
-        output_fn=lambda _m: None,
+        output_fn=rendered_generic.append,
     )
     assert res_save["action"] == "updated"
     resolved = res_save["result"]["resolved"]
-    assert resolved["planner"]["model"] == "glm-5.3-flash"
+    assert resolved["planner"]["model"] == "custom-planner"
     assert resolved["planner"]["effort"] == "xhigh"
-    assert resolved["executor"]["model"] == "haiku"
+    assert resolved["executor"]["model"] == "custom-executor"
     assert resolved["executor"]["effort"] == "low"
+    generic_blob = "\n".join(rendered_generic)
+    assert "opus" not in generic_blob
+    assert "sonnet" not in generic_blob
+    assert "haiku" not in generic_blob
 
     # 3. Reset all via CLI subprocess `orchctl.py config ui`
     env = dict(os.environ)
@@ -248,11 +254,17 @@ def test_config_wizard_and_cli_ui(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 
 def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
+    assert config.detect_active_host({"CODEX_THREAD_ID": "abc"}) == "codex"
+    assert config.detect_active_host({"CLAUDECODE": "1"}) == "claude-code"
+    assert config.detect_active_host({"ANTIGRAVITY_LS_ADDRESS": "127.0.0.1:1"}) == "antigravity"
+    assert config.detect_active_host({}) == "generic"
+
     fake_home = tmp_path / "fake_home"
     (fake_home / ".claude").mkdir(parents=True)
     (fake_home / ".claude" / "settings.json").write_text(
         json.dumps(
             {
+                "maxEffortLevel": "high",
                 "env": {
                     "ANTHROPIC_DEFAULT_OPUS_MODEL": "glm-5.3[1M]",
                     "ANTHROPIC_DEFAULT_FABLE_MODEL": "glm-5.4[1m]",
@@ -262,49 +274,70 @@ def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
                     "ANTHROPIC_DEFAULT_HAIKU_MODEL": "glm-5.3-flash[1M]",
                     "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "glm-5.3-flash",
                     "ANTHROPIC_MODEL": "glm-5.3-flash[1M]",
-                }
+                },
             }
         ),
         encoding="utf-8",
     )
     (fake_home / ".codex").mkdir(parents=True)
     (fake_home / ".codex" / "config.toml").write_text(
-        'model = "gpt-5.4"\nmodel_reasoning_effort = "medium"\n',
+        'model = "gpt-5.4"\n[profiles.fast]\nmodel = "gpt-5.4-mini"\n',
         encoding="utf-8",
     )
 
     ws = tmp_path / "ws"
     ws.mkdir()
 
-    discovered = config.discover_host_models(home=fake_home)
+    # 1. Host isolation: Codex returns only Codex models, without Claude slots or 'max' effort
+    codex_models = config.discover_host_models(home=fake_home, host="codex")
+    assert [m["id"] for m in codex_models] == ["gpt-5.4", "gpt-5.4-mini"]
+    assert all(m["host"] == "codex" for m in codex_models)
+    assert "max" not in codex_models[0]["supported_efforts"]
+    assert "xhigh" in codex_models[0]["supported_efforts"]
+
+    # 2. Host isolation: Claude Code returns only Claude settings models and respects maxEffortLevel=high
+    cc_models = config.discover_host_models(home=fake_home, host="claude-code")
+    assert [m["id"] for m in cc_models] == ["glm-5.3[1M]", "glm-5.4[1m]", "glm-5.3-flash[1M]"]
+    assert cc_models[0]["supported_efforts"] == ["low", "medium", "high", "inherit"]
+
+    # 3. Antigravity exposes runtime tiers with supports_effort=False and supported_efforts=['inherit']
+    agy_models = config.discover_host_models(home=fake_home, host="antigravity")
+    assert [m["id"] for m in agy_models] == ["pro", "flash", "flash_lite"]
+    assert all(not m["supports_effort"] and m["supported_efforts"] == ["inherit"] for m in agy_models)
+
+    # 4. Generic aggregates all configured models and keeps effort aligned with chosen model
+    discovered = config.discover_host_models(home=fake_home, host="generic")
     assert [m["id"] for m in discovered] == [
         "glm-5.3[1M]",
         "glm-5.4[1m]",
         "glm-5.3-flash[1M]",
         "gpt-5.4",
+        "gpt-5.4-mini",
     ]
     assert discovered[1]["label"] == "glm-5.4"
     assert discovered[1]["slots"] == ["fable"]
     assert discovered[2]["slots"] == ["sonnet", "haiku", "default"]
 
-    # Wizard menus for BOTH planner and executor start at 3..6 with discovered models:
-    # 1=keep current, 2=inherit, 3=glm-5.3[1M], 4=glm-5.4[1m], 5=glm-5.3-flash[1M], 6=gpt-5.4
+    # Planner chooses Claude-discovered model (capped at high: 1=keep,2=low,3=medium,4=high,5=inherit)
+    # Executor chooses Codex-discovered model (1=keep,2=low,3=medium,4=high,5=xhigh,6=inherit)
     rendered: List[str] = []
-    answers = iter(["1", "4", "3", "5", "3"])  # global, planner=glm-5.4[1m]:max, executor=glm-5.3-flash[1M]:low
+    answers = iter(["1", "4", "4", "6", "5"])  # global, planner=glm-5.4[1m]:high, executor=gpt-5.4:xhigh
     res = config.run_config_wizard(
         str(ws),
         home=fake_home,
+        host="generic",
         input_fn=lambda _p: next(answers),
         output_fn=rendered.append,
     )
     assert res["action"] == "updated"
     resolved = res["result"]["resolved"]
     assert resolved["planner"]["model"] == "glm-5.4[1m]"
-    assert resolved["planner"]["effort"] == "max"
-    assert resolved["executor"]["model"] == "glm-5.3-flash[1M]"
-    assert resolved["executor"]["effort"] == "low"
+    assert resolved["planner"]["effort"] == "high"
+    assert resolved["executor"]["model"] == "gpt-5.4"
+    assert resolved["executor"]["effort"] == "xhigh"
     menu_blob = "\n".join(rendered)
     assert "glm-5.4 [glm-5.4[1m]] (fable)" in menu_blob
     assert "glm-5.3[1M] (opus)" in menu_blob
+
 
 

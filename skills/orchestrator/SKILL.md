@@ -9,7 +9,7 @@ description: >-
 license: MIT
 compatibility: Cross-platform (Agent Skills 1.0, Claude Code, Codex CLI, OpenCode, Hermes-Agent, Antigravity)
 metadata:
-  version: "0.2.1"
+  version: "0.2.2"
   mode: orch-loop
   schema_version: "1.0.0"
 allowed-tools: Bash Read Grep Glob Edit Write AskUserQuestion
@@ -49,36 +49,35 @@ done
 
 ## Model & Effort Configuration (Cross-Host)
 
-Built-in vendor-neutral defaults are `planner: inherit (effort=high)` and `executor: inherit (effort=medium)`. Precedence is strictly: **single-run override > project config (`.orch/config.json`) > global config (`~/.orch-suite/config.json`) > defaults**. Open model IDs (e.g. `opus`, `sonnet`, `haiku`, `inherit`, `glm-5.3-flash`, `openrouter:deepseek-r1`) and efforts (`low`, `medium`, `high`, `xhigh`, `max`, `inherit`) are supported.
+Built-in vendor-neutral defaults are `planner: inherit (effort=high)` and `executor: inherit (effort=medium)`. Precedence is strictly: **single-run override > project config (`.orch/config.json`) > global config (`~/.orch-suite/config.json`) > defaults**. Open model identifiers (any host-configured model ID or `inherit`) and efforts (`low`, `medium`, `high`, `xhigh`, `max`, `inherit`) are supported.
 
 ### 1. Chat-Based Config Inspection & Persistence (No Manual File Edits)
 Never tell the user to manually edit config files. Execute via `orchctl.py config`:
 - `/orch-suite:orchestrator config [global|project]` (without `set` or `reset`):
-  1. Run `python3 "$ORCHCTL" config show` to get current config, `sources.project_exists`, and `discovered_models`.
+  1. Run `python3 "$ORCHCTL" config show` first to discover the active host (`host`), current config (`planner`, `executor`, `sources.project_exists`), and live `discovered_models` (including each model's `supports_effort` and `supported_efforts`).
   2. Determine target scope automatically: use `global` or `project` if explicitly requested; otherwise use `project` when `sources.project_exists` is `true`, else `global`.
-  3. Launch **ONE single-screen, 4-question interactive menu** (`AskUserQuestion` on Claude Code, `ask_question` on Antigravity; numbered fallback only if no interactive selector exists) with **NO second round**:
-     - **Q1 (`Planner模型`, note target scope in prompt)**: `Keep current (<cur>)` + `discovered_models` + `inherit` *(Other = any custom ID)*
-     - **Q2 (`Planner强度`)**: `Keep current (<cur>)` | `high` | `max` | `medium` *(Other = `xhigh`, `low`, `inherit`)*
-     - **Q3 (`Executor模型`)**: `Keep current (<cur>)` + the **exact same `discovered_models`** + `inherit` *(Other = any custom ID)*
-     - **Q4 (`Executor强度`)**: `Keep current (<cur>)` | `medium` | `low` | `high` *(Other = `xhigh`, `max`, `inherit`)*
+  3. Launch **ONE single-screen interactive menu** via the host's native interactive selector tool (or numbered text fallback if the host has no interactive selector) with **NO second round**, built **strictly from `discovered_models` and their `supported_efforts`** (never invent or hardcode vendor model names):
+     - **Q1 (`Planner模型`, note target scope in prompt)**: `Keep current (<cur>)` + items from `discovered_models` + `inherit` *(Other = any custom model ID)*; if `discovered_models` is empty, show only `Keep current (<cur>)` and `inherit` *(Other = any custom ID)*.
+     - **Q2 (`Planner强度`)**: `Keep current (<cur>)` + options from `supported_efforts` for the active host/models (if `supports_effort` is `false` or only `["inherit"]`, show `inherit` / explain effort is host-managed).
+     - **Q3 (`Executor模型`)**: `Keep current (<cur>)` + the **exact same `discovered_models` list** + `inherit` *(Other = any custom model ID)*.
+     - **Q4 (`Executor强度`)**: `Keep current (<cur>)` + options from `supported_efforts` for the active host/models (if `supports_effort` is `false` or only `["inherit"]`, show `inherit` / explain effort is host-managed).
   4. Immediately run `python3 "$ORCHCTL" config set --scope <scope> ...` once after Submit and print the updated effective config table.
   - *Tip*: For instant zero-LLM terminal setup, users can run `orch-config` or `python3 "$ORCHCTL" config ui`.
-- `/orch-suite:orchestrator config set ...` or natural-language requests (e.g. "remember my global planner as opus:high and executor as sonnet:medium") → parse flags (`--scope global|project`, default `global`, optional `--mode orch-loop`, `--planner <model[:effort]>`, `--executor <model[:effort]>`, `--planner-effort`, `--executor-effort`) and run `python3 "$ORCHCTL" config set ...`.
+- `/orch-suite:orchestrator config set ...` or natural-language requests (e.g. "remember my global planner as <model>:high and executor as <model>:medium") → parse flags (`--scope global|project`, default `global`, optional `--mode orch-loop`, `--planner <model[:effort]>`, `--executor <model[:effort]>`, `--planner-effort`, `--executor-effort`) and run `python3 "$ORCHCTL" config set ...`.
 - `/orch-suite:orchestrator config reset [--global|--project|--all]` → run `python3 "$ORCHCTL" config reset --scope <scope>`.
 
 ### 2. Single-Run Overrides & Ledger Recording
 Before planning, parse optional leading args before `<task>`:
-- Positional: `<planner[:effort]> <executor[:effort]> <task>` (e.g. `sonnet:high haiku:low <task>` or `glm-5.3-flash:xhigh glm-5.3-flash:low <task>`)
+- Positional: `<planner[:effort]> <executor[:effort]> <task>` (e.g. `<planner-model>:high <executor-model>:low <task>`)
 - Key-value: `planner=<model[:effort]> executor=<model[:effort]> <task>`
 - No model args: omit flags so resolved global/project/default config applies.
 
 Pass any single-run overrides to `init` (`--planner ... --executor ...`) and report the resolved `model_config` (`model`, `effort`, and source) to the user.
 
-### 3. Cross-Host Runtime Dispatch Matrix
-- **Claude Code**: Delegate `PLANNING` / `REVIEWING` to `orch-planner` (or a read-only subagent if the named agent is unavailable) and `EXECUTING` to `orch-executor` (or the general-purpose subagent) via the `Agent` tool, passing `model` (when `!= "inherit"`) and `effort` (when `!= "inherit"`). If the provider rejects or ignores `effort`, proceed and note the graceful degradation.
-- **Antigravity**: Delegate via `invoke_subagent` passing `Model` where mapped (`inherit`, `pro`, `flash`, `flash_lite`); note explicitly that subagent `effort` degrades to host defaults.
-- **Codex CLI**: Map to `[profiles.orch-planner]` / `[profiles.orch-executor]` and `model_reasoning_effort`.
-- **OpenCode / Hermes / Other Agents**: Pass native subagent model/effort parameters if supported; otherwise inherit current session settings and report degraded fields without failing.
+### 3. Cross-Host Runtime Dispatch
+- Delegate `PLANNING` and `REVIEWING` to `orch-planner` (or a read-only subagent if the named agent is unavailable) and `EXECUTING` to `orch-executor` (or a scoped execution subagent).
+- When the host runtime exposes subagent `model` and/or `effort` parameters, pass the resolved non-`inherit` `model` and supported `effort`.
+- If the active host or provider does not support runtime `model` or `effort` overrides (e.g. `supports_effort == false`), gracefully inherit the host/session setting and state explicitly which parameter was inherited or unsupported without failing the run.
 
 ## Mode Mutex & Initialization
 

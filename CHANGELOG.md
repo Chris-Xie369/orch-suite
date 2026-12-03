@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to `orch-suite` are documented in this file.
 
+## [0.2.2] - 2026-12-03
+
+### Changed
+- **Host-Aware Live Model & Effort Discovery**: Updated `discover_host_models()` and `resolve_config()` in `core/config.py` (with `--host auto|claude-code|codex|opencode|hermes|antigravity|generic` on `orchctl.py config`) to detect the active host and read only that host's live configured models and supported effort levels (respecting `maxEffortLevel`, Codex `[profiles.*]`, and non-effort hosts).
+- **Removed Hardcoded Agent & Vendor Model Names**: Deleted hardcoded `opus`/`sonnet`/`haiku` fallback options from `run_config_wizard()` and removed vendor/model hardcoding from `skills/orchestrator/SKILL.md`, `README.md`, and `README.zh-CN.md`; effort choices now adapt dynamically to the selected host and model.
+
 ## [0.2.1] - 2026-12-02
 
 ### Changed

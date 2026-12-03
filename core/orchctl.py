@@ -75,6 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg = sub.add_parser("config", help="Show, set, reset, or run interactive UI for role settings")
     p_cfg.add_argument("action", nargs="?", default="show", choices=["show", "set", "reset", "ui"])
     p_cfg.add_argument("--scope", default="global", choices=["global", "project", "all"])
+    p_cfg.add_argument("--host", default="auto", choices=list(config.SUPPORTED_DISCOVERY_HOSTS), help="Active agent host for model discovery")
     p_cfg.add_argument("--mode", default=None, help="Optional mode key (e.g. orch-loop)")
     p_cfg.add_argument("--planner", default=None, help="Planner model[:effort]")
     p_cfg.add_argument("--executor", default=None, help="Executor model[:effort]")
@@ -250,6 +251,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         ws,
                         mode=args.mode or "orch-loop",
                         overrides=overrides or None,
+                        host=args.host,
                     )
                 )
                 return 0
@@ -268,7 +270,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 _print_json(config.reset_config(args.scope, ws, mode=args.mode))
                 return 0
             if args.action == "ui":
-                config.run_config_wizard(ws, mode=args.mode)
+                config.run_config_wizard(ws, mode=args.mode, host=args.host)
                 return 0
 
         if args.command == "status":

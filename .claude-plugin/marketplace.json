@@ -12,7 +12,7 @@
       "source": "./",
       "strict": false,
       "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and five composable skills.",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "author": {
         "name": "orch-suite contributors"
       },
