@@ -4,6 +4,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to `orch-suite` are documented in this file.
 
+## [0.2.3] - 2026-12-03
+
+### Changed
+- **Vendor-Clean Discovered Model Menus**: Removed Claude-specific slot labels (`opus`, `fable`, `sonnet`, `haiku`, `default`, `subagent`) from `discover_host_models()` and `run_config_wizard()` so neither `orch-config` nor `/orch-suite:orchestrator config` displays vendor slot tags, and deduplicated the `inherit` option when `inherit` is already active.
+
 ## [0.2.2] - 2026-12-03
 
 ### Changed

@@ -315,13 +315,14 @@ def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
         "gpt-5.4-mini",
     ]
     assert discovered[1]["label"] == "glm-5.4"
-    assert discovered[1]["slots"] == ["fable"]
-    assert discovered[2]["slots"] == ["sonnet", "haiku", "default"]
+    assert "slots" not in discovered[1]
+    assert "slots" not in discovered[2]
 
-    # Planner chooses Claude-discovered model (capped at high: 1=keep,2=low,3=medium,4=high,5=inherit)
-    # Executor chooses Codex-discovered model (1=keep,2=low,3=medium,4=high,5=xhigh,6=inherit)
+    # Planner menu (cur=inherit -> no duplicate inherit): 1=keep current (inherit), 2=glm-5.3[1M], 3=glm-5.4[1m], 4=glm-5.3-flash[1M], 5=gpt-5.4
+    # Planner chooses glm-5.4[1m] (3), effort high (1=keep,2=low,3=medium,4=high,5=inherit -> 4)
+    # Executor chooses gpt-5.4 (5), effort xhigh (1=keep,2=low,3=medium,4=high,5=xhigh,6=inherit -> 5)
     rendered: List[str] = []
-    answers = iter(["1", "4", "4", "6", "5"])  # global, planner=glm-5.4[1m]:high, executor=gpt-5.4:xhigh
+    answers = iter(["1", "3", "4", "5", "5"])
     res = config.run_config_wizard(
         str(ws),
         home=fake_home,
@@ -336,8 +337,10 @@ def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
     assert resolved["executor"]["model"] == "gpt-5.4"
     assert resolved["executor"]["effort"] == "xhigh"
     menu_blob = "\n".join(rendered)
-    assert "glm-5.4 [glm-5.4[1m]] (fable)" in menu_blob
-    assert "glm-5.3[1M] (opus)" in menu_blob
+    assert "glm-5.4 [glm-5.4[1m]]" in menu_blob
+    assert "glm-5.3[1M]" in menu_blob
+    for vendor_slot in ("opus", "fable", "sonnet", "haiku"):
+        assert vendor_slot not in menu_blob
 
 
 

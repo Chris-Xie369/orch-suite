@@ -292,7 +292,6 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
     def _add_model(
         model_id: str,
         label: str,
-        slot: str,
         model_host: str,
         supports_effort: bool = True,
         supported_efforts: Optional[List[str]] = None,
@@ -305,15 +304,12 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             by_id[mid] = {
                 "id": mid,
                 "label": label.strip() or mid,
-                "slots": [slot],
                 "host": model_host,
                 "supports_effort": bool(supports_effort),
                 "supported_efforts": efforts,
             }
             ordered_ids.append(mid)
         else:
-            if slot not in by_id[mid]["slots"]:
-                by_id[mid]["slots"].append(slot)
             if by_id[mid]["label"] == mid and label.strip() and label.strip() != mid:
                 by_id[mid]["label"] = label.strip()
 
@@ -346,15 +342,15 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             claude_efforts = claude_efforts[: _EFFORT_RANK_ORDER.index(max_effort) + 1]
         claude_efforts.append("inherit")
 
-        slots_order = (
-            ("opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"),
-            ("fable", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME"),
-            ("sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"),
-            ("haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"),
-            ("default", "ANTHROPIC_MODEL", ""),
-            ("subagent", "CLAUDE_CODE_SUBAGENT_MODEL", ""),
+        model_env_keys = (
+            ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME"),
+            ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME"),
+            ("ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME"),
+            ("ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME"),
+            ("ANTHROPIC_MODEL", ""),
+            ("CLAUDE_CODE_SUBAGENT_MODEL", ""),
         )
-        for slot, model_key, name_key in slots_order:
+        for model_key, name_key in model_env_keys:
             mid = env_map.get(model_key, "")
             if not mid:
                 continue
@@ -362,7 +358,6 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             _add_model(
                 mid,
                 lbl or mid,
-                slot,
                 "claude-code",
                 supports_effort=True,
                 supported_efforts=claude_efforts,
@@ -373,27 +368,15 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
         codex_efforts = ["low", "medium", "high", "xhigh", "inherit"]
         if codex_cfg.is_file():
             try:
-                current_section = ""
                 for raw_line in codex_cfg.read_text(encoding="utf-8").splitlines():
                     stripped = raw_line.strip()
                     if not stripped or stripped.startswith("#"):
                         continue
-                    sec_match = re.match(r"^\[([^\]]+)\]$", stripped)
-                    if sec_match:
-                        current_section = sec_match.group(1).strip()
-                        continue
                     m_match = re.match(r'^model\s*=\s*"([^"]+)"', stripped)
                     if m_match:
-                        if current_section.startswith("profiles."):
-                            slot_name = "profile:" + current_section[len("profiles.") :]
-                        elif not current_section:
-                            slot_name = "codex"
-                        else:
-                            slot_name = current_section
                         _add_model(
                             m_match.group(1),
                             m_match.group(1),
-                            slot_name,
                             "codex",
                             supports_effort=True,
                             supported_efforts=codex_efforts,
@@ -413,7 +396,6 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
                             _add_model(
                                 val.strip(),
                                 val.strip(),
-                                key,
                                 "opencode",
                                 supports_effort=True,
                                 supported_efforts=list(VALID_EFFORTS),
@@ -433,7 +415,6 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
                             mid,
                             mid,
                             "hermes",
-                            "hermes",
                             supports_effort=True,
                             supported_efforts=list(VALID_EFFORTS),
                         )
@@ -445,7 +426,6 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             _add_model(
                 tier,
                 tier,
-                "subagent",
                 "antigravity",
                 supports_effort=False,
                 supported_efforts=["inherit"],
@@ -657,17 +637,12 @@ def run_config_wizard(
     discovered = list(current.get("discovered_models") or [])
 
     def _build_model_menu_options(cur_model: str) -> List[Tuple[str, str]]:
-        opts: List[Tuple[str, str]] = [
-            ("keep current ({0})".format(cur_model), ""),
-            ("inherit (follow active session)", "inherit"),
-        ]
+        opts: List[Tuple[str, str]] = [("keep current ({0})".format(cur_model), "")]
+        if cur_model != "inherit":
+            opts.append(("inherit (follow active session)", "inherit"))
         for item in discovered:
-            slots_str = "/".join(item.get("slots") or [])
             lbl = item.get("label") or item["id"]
-            if lbl != item["id"]:
-                text = "{0} [{1}] ({2})".format(lbl, item["id"], slots_str)
-            else:
-                text = "{0} ({1})".format(item["id"], slots_str)
+            text = "{0} [{1}]".format(lbl, item["id"]) if lbl != item["id"] else item["id"]
             opts.append((text, item["id"]))
         return opts
 

@@ -1,7 +1,7 @@
 {
   "name": "orch-suite",
   "displayName": "Multi-Agent Orchestration Suite",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and five composable skills (route, orchestrator, boost, swarm, teamwork).",
   "license": "MIT",
   "logo": "assets/logo.svg",

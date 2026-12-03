@@ -1,6 +1,6 @@
 {
   "name": "orch-suite",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and orch-loop.",
   "author": {
     "name": "orch-suite contributors"

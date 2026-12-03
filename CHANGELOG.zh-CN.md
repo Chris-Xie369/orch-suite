@@ -4,6 +4,11 @@
 
 本文件记录 `orch-suite` 的所有重要变更。
 
+## [0.2.3] - 2026-12-03
+
+### 变更
+- **彻底移除模型菜单中的厂商槽位标签**：从 `discover_host_models()` 与 `run_config_wizard()` 中移除 `opus`/`fable`/`sonnet`/`haiku`/`default`/`subagent` 槽位标签，`orch-config` 与 `/orch-suite:orchestrator config` 均只显示纯净模型名，并在当前值为 `inherit` 时自动去重。
+
 ## [0.2.2] - 2026-12-03
 
 ### 变更
