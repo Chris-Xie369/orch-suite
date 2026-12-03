@@ -288,31 +288,52 @@ def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
 
-    # 1. Host isolation: Codex returns only Codex models, without Claude slots or 'max' effort
-    codex_models = config.discover_host_models(home=fake_home, host="codex")
-    assert [m["id"] for m in codex_models] == ["gpt-5.4", "gpt-5.4-mini"]
+    # 0. Static CLI config files on disk MUST NOT pollute model discovery across clients/desktop
+    assert config.discover_host_models(home=fake_home, host="generic", env={}) == []
+
+    claude_live_env = {
+        "CLAUDE_CODE_MAX_EFFORT_LEVEL": "high",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "glm-5.3[1M]",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL": "glm-5.4[1m]",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL_NAME": "glm-5.4",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "glm-5.3-flash[1M]",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "glm-5.3-flash",
+        "ANTHROPIC_MODEL": "glm-5.3-flash[1M]",
+    }
+    codex_live_env = {"CODEX_MODEL": "gpt-5.4"}
+    combined_live_env = dict(claude_live_env)
+    combined_live_env.update(codex_live_env)
+
+    # 1. Host isolation: Codex reads ONLY live Codex env without Claude models or 'max' effort
+    codex_models = config.discover_host_models(home=fake_home, host="codex", env=combined_live_env)
+    assert [m["id"] for m in codex_models] == ["gpt-5.4"]
     assert all(m["host"] == "codex" for m in codex_models)
     assert "max" not in codex_models[0]["supported_efforts"]
     assert "xhigh" in codex_models[0]["supported_efforts"]
 
-    # 2. Host isolation: Claude Code returns only Claude settings models and respects maxEffortLevel=high
-    cc_models = config.discover_host_models(home=fake_home, host="claude-code")
+    # 2. Host isolation: Claude Code reads ONLY live Claude env and respects CLAUDE_CODE_MAX_EFFORT_LEVEL=high
+    cc_models = config.discover_host_models(home=fake_home, host="claude-code", env=combined_live_env)
     assert [m["id"] for m in cc_models] == ["glm-5.3[1M]", "glm-5.4[1m]", "glm-5.3-flash[1M]"]
     assert cc_models[0]["supported_efforts"] == ["low", "medium", "high", "inherit"]
 
     # 3. Antigravity exposes runtime tiers with supports_effort=False and supported_efforts=['inherit']
-    agy_models = config.discover_host_models(home=fake_home, host="antigravity")
+    agy_models = config.discover_host_models(home=fake_home, host="antigravity", env={})
     assert [m["id"] for m in agy_models] == ["pro", "flash", "flash_lite"]
     assert all(not m["supports_effort"] and m["supported_efforts"] == ["inherit"] for m in agy_models)
 
-    # 4. Generic aggregates all configured models and keeps effort aligned with chosen model
-    discovered = config.discover_host_models(home=fake_home, host="generic")
+    # 4. Generic supports live ORCH_SUITE_MODELS and combined live env cleanly
+    explicit_models = config.discover_host_models(
+        host="generic",
+        env={"ORCH_SUITE_MODELS": "deepseek-v4.1-flash,deepseek-v4-pro"},
+    )
+    assert [m["id"] for m in explicit_models] == ["deepseek-v4.1-flash", "deepseek-v4-pro"]
+
+    discovered = config.discover_host_models(home=fake_home, host="generic", env=combined_live_env)
     assert [m["id"] for m in discovered] == [
         "glm-5.3[1M]",
         "glm-5.4[1m]",
         "glm-5.3-flash[1M]",
         "gpt-5.4",
-        "gpt-5.4-mini",
     ]
     assert discovered[1]["label"] == "glm-5.4"
     assert "slots" not in discovered[1]
@@ -327,6 +348,7 @@ def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
         str(ws),
         home=fake_home,
         host="generic",
+        env=combined_live_env,
         input_fn=lambda _p: next(answers),
         output_fn=rendered.append,
     )

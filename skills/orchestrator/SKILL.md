@@ -9,7 +9,7 @@ description: >-
 license: MIT
 compatibility: Cross-platform (Agent Skills 1.0, Claude Code, Codex CLI, OpenCode, Hermes-Agent, Antigravity)
 metadata:
-  version: "0.2.3"
+  version: "0.2.4"
   mode: orch-loop
   schema_version: "1.0.0"
 allowed-tools: Bash Read Grep Glob Edit Write AskUserQuestion
@@ -57,7 +57,7 @@ Never tell the user to manually edit config files. Execute via `orchctl.py confi
   1. Run `python3 "$ORCHCTL" config show` first to discover the active host (`host`), current config (`planner`, `executor`, `sources.project_exists`), and live `discovered_models` (including each model's `supports_effort` and `supported_efforts`).
   2. Determine target scope automatically: use `global` or `project` if explicitly requested; otherwise use `project` when `sources.project_exists` is `true`, else `global`.
   3. Launch **ONE single-screen interactive menu** via the host's native interactive selector tool (or numbered text fallback if the host has no interactive selector) with **NO second round**, built **strictly from `discovered_models` and their `supported_efforts`** (never invent or hardcode vendor model names):
-     - **Q1 (`Planner模型`, note target scope in prompt)**: `Keep current (<cur>)` + items from `discovered_models` + `inherit` *(Other = any custom model ID)*; if `discovered_models` is empty, show only `Keep current (<cur>)` and `inherit` *(Other = any custom ID)*.
+     - **Q1 (`Planner模型`, note target scope in prompt)**: `Keep current (<cur>)` + items from `discovered_models` + `inherit` *(Other = any custom model ID)*; if `discovered_models` is empty (e.g. desktop/Gateway sessions where models are managed remotely and not injected via env), show ONLY `Keep current (<cur>)` (plus `inherit` if `<cur>` != `inherit`) and `Other` (for custom ID input) — never guess or read stale models from unrelated CLI config files.
      - **Q2 (`Planner强度`)**: `Keep current (<cur>)` + options from `supported_efforts` for the active host/models (if `supports_effort` is `false` or only `["inherit"]`, show `inherit` / explain effort is host-managed).
      - **Q3 (`Executor模型`)**: `Keep current (<cur>)` + the **exact same `discovered_models` list** + `inherit` *(Other = any custom model ID)*.
      - **Q4 (`Executor强度`)**: `Keep current (<cur>)` + options from `supported_efforts` for the active host/models (if `supports_effort` is `false` or only `["inherit"]`, show `inherit` / explain effort is host-managed).

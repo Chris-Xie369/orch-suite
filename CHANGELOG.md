@@ -4,6 +4,11 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to `orch-suite` are documented in this file.
 
+## [0.2.4] - 2026-12-03
+
+### Fixed
+- **Prevent Cross-Client Model Pollution on Desktop / Gateway Hosts**: Removed all static disk-file reads (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.config/opencode/opencode.json`, `~/.hermes/config.json`) from `discover_host_models()` in `core/config.py`. Model discovery now reads strictly from live process environment variables (plus optional `ORCH_SUITE_MODELS`) and cleanly falls back to `Keep current` / `inherit` + custom input when models are managed remotely by a desktop app or Gateway.
+
 ## [0.2.3] - 2026-12-03
 
 ### Changed

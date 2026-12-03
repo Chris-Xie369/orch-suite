@@ -4,6 +4,11 @@
 
 本文件记录 `orch-suite` 的所有重要变更。
 
+## [0.2.4] - 2026-12-03
+
+### 修复
+- **避免桌面端 / Gateway 会话串读静态 CLI 模型配置**：从 `core/config.py` 的 `discover_host_models()` 中彻底移除对磁盘静态配置文件（`~/.claude/settings.json`、`~/.codex/config.toml`、`~/.config/opencode/opencode.json`、`~/.hermes/config.json`）的猜测读取，仅读取当前进程实时环境变量（及可选 `ORCH_SUITE_MODELS`）；当模型由桌面端或远端 Gateway 管理且未注入环境变量时，界面仅保留 `Keep current` / `inherit` 与自定义输入，不再展示错误客户端的模型列表。
+
 ## [0.2.3] - 2026-12-03
 
 ### 变更

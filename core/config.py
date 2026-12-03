@@ -168,6 +168,7 @@ def resolve_config(
     overrides: Optional[Dict[str, Dict[str, Optional[str]]]] = None,
     home: Optional[Path] = None,
     host: str = "auto",
+    env: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Resolve effective planner/executor model & effort with strict 3-tier precedence."""
     g_path = global_config_path(home=home)
@@ -198,7 +199,7 @@ def resolve_config(
     if overrides:
         _apply_role_layer(resolved, overrides, "override")
 
-    active_host = detect_active_host() if host == "auto" else host
+    active_host = detect_active_host(env) if host == "auto" else host
     if active_host not in SUPPORTED_DISCOVERY_HOSTS or active_host == "auto":
         raise ConfigError(
             "Invalid host '{0}'. Expected one of: {1}".format(
@@ -212,7 +213,7 @@ def resolve_config(
         "host": active_host,
         "planner": resolved["planner"],
         "executor": resolved["executor"],
-        "discovered_models": discover_host_models(home=home, host=active_host),
+        "discovered_models": discover_host_models(home=home, host=active_host, env=env),
         "sources": {
             "global_path": str(g_path),
             "global_exists": g_path.is_file(),
@@ -269,9 +270,14 @@ def get_effort_options_for_model(
     return list(VALID_EFFORTS)
 
 
-def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> List[Dict[str, Any]]:
-    """Discover real configured models and effort capabilities for the active host."""
-    active_host = detect_active_host() if host == "auto" else host
+def discover_host_models(
+    home: Optional[Path] = None,
+    host: str = "auto",
+    env: Optional[Dict[str, str]] = None,
+) -> List[Dict[str, Any]]:
+    """Discover real configured models strictly from live process env (never cross-read static CLI files)."""
+    environ = env if env is not None else os.environ
+    active_host = detect_active_host(environ) if host == "auto" else host
     if active_host not in SUPPORTED_DISCOVERY_HOSTS or active_host == "auto":
         raise ConfigError(
             "Invalid host '{0}'. Expected one of: {1}".format(
@@ -279,12 +285,8 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             )
         )
 
-    if home is not None:
-        base_home = home.expanduser().resolve()
-    elif os.environ.get("ORCH_SUITE_CONFIG_HOME", "").strip():
+    if env is None and os.environ.get("ORCH_SUITE_CONFIG_HOME", "").strip():
         return []
-    else:
-        base_home = Path.home().resolve()
 
     by_id: Dict[str, Dict[str, Any]] = {}
     ordered_ids: List[str] = []
@@ -313,30 +315,26 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             if by_id[mid]["label"] == mid and label.strip() and label.strip() != mid:
                 by_id[mid]["label"] = label.strip()
 
+    explicit_list = environ.get("ORCH_SUITE_MODELS", "").strip()
+    if explicit_list:
+        host_efforts = (
+            ["inherit"]
+            if active_host == "antigravity"
+            else (["low", "medium", "high", "xhigh", "inherit"] if active_host == "codex" else list(VALID_EFFORTS))
+        )
+        for raw_mid in explicit_list.split(","):
+            mid = raw_mid.strip()
+            if mid:
+                _add_model(
+                    mid,
+                    mid,
+                    active_host,
+                    supports_effort=(active_host != "antigravity"),
+                    supported_efforts=host_efforts,
+                )
+
     if active_host in ("claude-code", "generic"):
-        env_map: Dict[str, str] = {}
-        max_effort: str = ""
-        claude_settings = base_home / ".claude" / "settings.json"
-        if claude_settings.is_file():
-            try:
-                raw = json.loads(claude_settings.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    if isinstance(raw.get("maxEffortLevel"), str):
-                        max_effort = raw["maxEffortLevel"].strip().lower()
-                    if isinstance(raw.get("env"), dict):
-                        for k, v in raw["env"].items():
-                            if isinstance(v, str) and v.strip():
-                                env_map[str(k)] = v.strip()
-            except Exception:
-                pass
-
-        if home is None:
-            for k, v in os.environ.items():
-                if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_")) and v.strip():
-                    env_map[k] = v.strip()
-                if k == "CLAUDE_CODE_MAX_EFFORT_LEVEL" and v.strip():
-                    max_effort = v.strip().lower()
-
+        max_effort = environ.get("CLAUDE_CODE_MAX_EFFORT_LEVEL", "").strip().lower()
         claude_efforts: List[str] = list(_EFFORT_RANK_ORDER)
         if max_effort in _EFFORT_RANK_ORDER:
             claude_efforts = claude_efforts[: _EFFORT_RANK_ORDER.index(max_effort) + 1]
@@ -351,10 +349,10 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             ("CLAUDE_CODE_SUBAGENT_MODEL", ""),
         )
         for model_key, name_key in model_env_keys:
-            mid = env_map.get(model_key, "")
+            mid = environ.get(model_key, "").strip()
             if not mid:
                 continue
-            lbl = env_map.get(name_key, "") if name_key else ""
+            lbl = environ.get(name_key, "").strip() if name_key else ""
             _add_model(
                 mid,
                 lbl or mid,
@@ -364,62 +362,40 @@ def discover_host_models(home: Optional[Path] = None, host: str = "auto") -> Lis
             )
 
     if active_host in ("codex", "generic"):
-        codex_cfg = base_home / ".codex" / "config.toml"
         codex_efforts = ["low", "medium", "high", "xhigh", "inherit"]
-        if codex_cfg.is_file():
-            try:
-                for raw_line in codex_cfg.read_text(encoding="utf-8").splitlines():
-                    stripped = raw_line.strip()
-                    if not stripped or stripped.startswith("#"):
-                        continue
-                    m_match = re.match(r'^model\s*=\s*"([^"]+)"', stripped)
-                    if m_match:
-                        _add_model(
-                            m_match.group(1),
-                            m_match.group(1),
-                            "codex",
-                            supports_effort=True,
-                            supported_efforts=codex_efforts,
-                        )
-            except Exception:
-                pass
+        for env_key in ("CODEX_MODEL", "OPENAI_MODEL"):
+            mid = environ.get(env_key, "").strip()
+            if mid:
+                _add_model(
+                    mid,
+                    mid,
+                    "codex",
+                    supports_effort=True,
+                    supported_efforts=codex_efforts,
+                )
 
     if active_host in ("opencode", "generic"):
-        oc_cfg = base_home / ".config" / "opencode" / "opencode.json"
-        if oc_cfg.is_file():
-            try:
-                raw_oc = json.loads(oc_cfg.read_text(encoding="utf-8"))
-                if isinstance(raw_oc, dict):
-                    for key in ("model", "small_model"):
-                        val = raw_oc.get(key)
-                        if isinstance(val, str) and val.strip():
-                            _add_model(
-                                val.strip(),
-                                val.strip(),
-                                "opencode",
-                                supports_effort=True,
-                                supported_efforts=list(VALID_EFFORTS),
-                            )
-            except Exception:
-                pass
+        for env_key in ("OPENCODE_MODEL", "OPENCODE_SMALL_MODEL"):
+            mid = environ.get(env_key, "").strip()
+            if mid:
+                _add_model(
+                    mid,
+                    mid,
+                    "opencode",
+                    supports_effort=True,
+                    supported_efforts=list(VALID_EFFORTS),
+                )
 
     if active_host in ("hermes", "generic"):
-        hermes_cfg = base_home / ".hermes" / "config.json"
-        if hermes_cfg.is_file():
-            try:
-                raw_hm = json.loads(hermes_cfg.read_text(encoding="utf-8"))
-                if isinstance(raw_hm, dict) and isinstance(raw_hm.get("model"), str):
-                    mid = raw_hm["model"].strip()
-                    if mid:
-                        _add_model(
-                            mid,
-                            mid,
-                            "hermes",
-                            supports_effort=True,
-                            supported_efforts=list(VALID_EFFORTS),
-                        )
-            except Exception:
-                pass
+        mid = environ.get("HERMES_MODEL", "").strip()
+        if mid:
+            _add_model(
+                mid,
+                mid,
+                "hermes",
+                supports_effort=True,
+                supported_efforts=list(VALID_EFFORTS),
+            )
 
     if active_host == "antigravity":
         for tier in ("pro", "flash", "flash_lite"):
@@ -590,12 +566,13 @@ def run_config_wizard(
     mode: Optional[str] = None,
     home: Optional[Path] = None,
     host: str = "auto",
+    env: Optional[Dict[str, str]] = None,
     input_fn: Any = input,
     output_fn: Any = print,
 ) -> Dict[str, Any]:
     """Zero-LLM interactive terminal wizard for role model and effort settings."""
     effective_mode = mode or "orch-loop"
-    current = resolve_config(workspace, mode=effective_mode, home=home, host=host)
+    current = resolve_config(workspace, mode=effective_mode, home=home, host=host, env=env)
     active_host = current["host"]
     _print_resolved_table(current, output_fn)
 
