@@ -102,3 +102,11 @@ def test_orchctl_route_cli_output() -> None:
     assert payload["target"] == "orch-boost"
     assert payload["boost_track"] == "DeepInvestigator"
     assert payload["confidence"] >= 0.6
+
+
+def test_equivalent_english_and_chinese_refactor_requests_follow_same_flow():
+    from core.router import classify_intent
+
+    english = "Refactor the user authentication module, extract the session logic and add tests"
+    chinese = "帮我重构用户认证模块，把 session 逻辑拆出来并补充测试"
+    assert classify_intent(english)["target"] == classify_intent(chinese)["target"] == "orch-loop"

@@ -4,17 +4,17 @@
     "name": "Chris-Xie369"
   },
   "metadata": {
-    "description": "Official marketplace for orch-suite cross-platform multi-agent orchestration skill suite."
+    "description": "Project marketplace for OrchLedger, the cross-host agent delivery ledger."
   },
   "plugins": [
     {
       "name": "orch-suite",
       "source": "./",
       "strict": false,
-      "description": "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and five composable skills.",
+      "description": "OrchLedger delivery ledger, test integrity checks, and five orchestration skills.",
       "version": "0.2.4",
       "author": {
-        "name": "orch-suite contributors"
+        "name": "OrchLedger contributors"
       },
       "license": "MIT",
       "skills": "./skills",

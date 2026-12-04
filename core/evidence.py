@@ -11,8 +11,13 @@ import os
 import re
 import subprocess
 import time
+import uuid
+import stat
+import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+
+from core import plan
 
 ASSERTION_PATTERNS = (
     re.compile(r"\bassert\b"),
@@ -91,29 +96,41 @@ def _normalize_rel_path(workspace: Path, file_path: str) -> str:
     return pos
 
 
-def capture_baselines(workspace: Path, run_dir: Path, locked_tests: List[str]) -> Dict[str, Any]:
+def capture_baselines(
+    workspace: Path, run_dir: Path, locked_tests: List[str], preserve: bool = False
+) -> Dict[str, Any]:
     """Snapshot locked test file hashes and contents under run_dir/baselines."""
     ws = workspace.resolve()
     baselines_dir = run_dir / "baselines"
     baselines_dir.mkdir(parents=True, exist_ok=True)
-    manifest: Dict[str, Any] = {}
+    manifest_path = baselines_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if preserve and manifest_path.exists() else {}
 
     for raw_path in locked_tests:
         rel = _normalize_rel_path(ws, raw_path)
+        if preserve and rel in manifest and manifest[rel].get("exists"):
+            continue
         abs_path = ws / rel
         entry: Dict[str, Any] = {"rel_path": rel, "exists": abs_path.exists()}
         if abs_path.is_file():
             content_bytes = abs_path.read_bytes()
             sha = _sha256_bytes(content_bytes)
-            snap_name = "{0}.snap".format(_sha256_text(rel)[:16])
+            snap_name = "{0}-{1}.snap".format(_sha256_text(rel)[:16], sha)
             snap_path = baselines_dir / snap_name
             snap_path.write_bytes(content_bytes)
             entry["sha256"] = sha
             entry["snapshot"] = snap_name
         manifest[rel] = entry
 
-    manifest_path = baselines_dir / "manifest.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=baselines_dir, delete=False) as handle:
+        temporary = Path(handle.name)
+        json.dump(manifest, handle, indent=2)
+        handle.write("\n")
+    try:
+        temporary.replace(manifest_path)
+    finally:
+        if temporary.exists():
+            temporary.unlink()
     return manifest
 
 
@@ -123,6 +140,8 @@ def run_and_record(
     command: Any,
     timeout: int = 60,
     shell: bool = False,
+    expected_exit_code: int = 0,
+    binding: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Execute a verification command and append real stdout/stderr digests to evidence.jsonl."""
     ws = workspace.resolve()
@@ -135,28 +154,53 @@ def run_and_record(
         shell = True
 
     started = time.monotonic()
-    proc = subprocess.run(
-        cmd_exec,
-        cwd=str(ws),
-        shell=shell,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        timeout=timeout,
-    )
+    error = ""
+    try:
+        proc = subprocess.run(
+            cmd_exec,
+            cwd=str(ws),
+            shell=shell,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+        exit_code, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        exit_code, stdout, stderr = -1, "", str(exc)
+        error = type(exc).__name__
     duration_ms = int((time.monotonic() - started) * 1000)
 
     record: Dict[str, Any] = {
+        "evidence_id": uuid.uuid4().hex,
         "recorded_at": _utc_now_iso(),
         "command": cmd_display,
-        "exit_code": int(proc.returncode),
-        "passed": bool(proc.returncode == 0),
+        "argv": cmd_exec if isinstance(cmd_exec, list) else None,
+        "expected_exit_code": expected_exit_code,
+        "exit_code": exit_code,
+        "passed": not error and exit_code == expected_exit_code,
         "duration_ms": duration_ms,
-        "stdout_sha256": _sha256_text(proc.stdout or ""),
-        "stderr_sha256": _sha256_text(proc.stderr or ""),
-        "stdout_summary": _truncate(proc.stdout or ""),
-        "stderr_summary": _truncate(proc.stderr or ""),
+        "stdout_sha256": _sha256_text(stdout or ""),
+        "stderr_sha256": _sha256_text(stderr or ""),
+        "stdout_summary": _truncate(stdout or ""),
+        "stderr_summary": _truncate(stderr or ""),
     }
+    if error:
+        record["error"] = error
+    if binding is not None:
+        record.update(binding)
+        try:
+            after = workspace_fingerprint(
+                ws, binding["locked_tests"], binding.get("allowed_files", []),
+                binding.get("verification_inputs", []),
+            )
+        except ValueError as exc:
+            record.update(passed=False, error=str(exc))
+        else:
+            record["fingerprint_after"] = after
+            if after != binding["fingerprint"]:
+                record.update(passed=False, error="Workspace changed during verification")
 
     evidence_path = run_dir / "evidence.jsonl"
     evidence_path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,6 +209,26 @@ def run_and_record(
         handle.flush()
 
     return record
+
+
+def collect_tests(workspace: Path, argv: List[str]) -> Dict[str, List[str]]:
+    """Read a tool-independent inventory returned by a project-defined collector."""
+    proc = subprocess.run(
+        argv, cwd=workspace, capture_output=True, text=True, errors="replace", timeout=60,
+    )
+    if proc.returncode:
+        raise ValueError("Test collection failed: " + _truncate(proc.stderr or proc.stdout, 300))
+    report = json.loads(proc.stdout)
+    if not isinstance(report, dict):
+        raise ValueError("Test collection must emit a JSON object.")
+    for key in ("tests", "skipped"):
+        values = report.get(key)
+        if (not isinstance(values, list) or any(not isinstance(item, str) or not item for item in values)
+                or len(set(values)) != len(values)):
+            raise ValueError("Test collection needs a '{}' array of unique nonempty test IDs.".format(key))
+    if not set(report["skipped"]).issubset(report["tests"]):
+        raise ValueError("Skipped test IDs must also appear in tests.")
+    return {key: sorted(report[key]) for key in ("tests", "skipped")}
 
 
 def get_latest_evidence(run_dir: Path) -> Optional[Dict[str, Any]]:
@@ -188,6 +252,135 @@ def has_passing_verification(run_dir: Path) -> bool:
     if latest is None:
         return False
     return bool(latest.get("exit_code") == 0 and latest.get("passed") is True)
+
+
+_GENERATED_DIRS = {".git", ".orch", "__pycache__", ".pytest_cache", ".venv"}
+
+
+def workspace_snapshot(workspace: Path, paths: List[str]) -> Tuple[str, Dict[str, str]]:
+    """Capture the Git version and tracked or relevant workspace paths."""
+    version = hashlib.sha256()
+    if _is_git_repo(workspace):
+        def git(*args: str, check: bool = True) -> bytes:
+            return subprocess.run(
+                ["git", *args], cwd=workspace, capture_output=True, check=check, timeout=15,
+            ).stdout
+
+        version.update(git("rev-parse", "--verify", "HEAD", check=False))
+        version.update(git("ls-files", "--stage", "-z"))
+        tracked = git("ls-files", "--cached", "-z").split(b"\0")
+        untracked = git("ls-files", "--others", "--exclude-standard", "-z").split(b"\0")
+        files = {os.fsdecode(name) for name in tracked if name}
+        files.update(os.fsdecode(name) for name in untracked
+                     if name and not _GENERATED_DIRS.intersection(Path(os.fsdecode(name)).parts))
+    else:
+        files = set()
+        def raise_walk_error(exc: OSError) -> None:
+            raise exc
+        for root, dirs, names in os.walk(workspace, onerror=raise_walk_error):
+            symlinks = [name for name in dirs if (Path(root) / name).is_symlink()]
+            dirs[:] = [name for name in dirs if name not in _GENERATED_DIRS and name not in symlinks]
+            files.update((Path(root) / name).relative_to(workspace).as_posix()
+                         for name in names + symlinks if name not in _GENERATED_DIRS)
+    entries = {}
+    for rel in sorted(files.union(paths)):
+        if {".git", ".orch"}.intersection(Path(rel).parts):
+            continue
+        path = workspace / rel
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            mode = 0
+        digest = hashlib.sha256(str(mode).encode("ascii") + b"\0")
+        if stat.S_ISLNK(mode):
+            digest.update(os.fsencode(os.readlink(path)) + b"\0")
+        elif stat.S_ISREG(mode):
+            with path.open("rb") as handle:
+                content = hashlib.sha256()
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    content.update(chunk)
+            digest.update(content.digest())
+        entries[rel] = digest.hexdigest()
+    return version.hexdigest(), entries
+
+
+FINGERPRINT_VERSION = 2
+
+
+def _walk_fingerprint_inputs(path: Path, excluded: Set[str]) -> Iterator[Path]:
+    yield path
+    if not path.is_dir() or path.is_symlink():
+        return
+
+    def raise_walk_error(exc: OSError) -> None:
+        raise exc
+
+    for root, dirs, names in os.walk(path, onerror=raise_walk_error):
+        dirs[:] = [name for name in dirs if name not in excluded]
+        yield from (Path(root) / name for name in dirs + names if name not in excluded)
+
+
+def _fingerprint_inputs(workspace: Path, patterns: List[str], required: bool) -> Set[str]:
+    selected: Set[str] = set()
+    for pattern in patterns:
+        matches: Set[str] = set()
+        # Skip incidental caches, but honor a cache or environment named by the plan.
+        excluded = (_GENERATED_DIRS - set(Path(pattern).parts)) | {".git", ".orch"}
+        expanded_targets: Set[Path] = set()
+
+        def collect(candidate: Path) -> None:
+            relative = candidate.relative_to(workspace)
+            try:
+                resolved = candidate.resolve()
+            except RuntimeError as exc:
+                raise ValueError("Unresolvable verification input: " + relative.as_posix()) from exc
+            if not resolved.is_relative_to(workspace):
+                raise ValueError("Verification input leaves the worktree: " + relative.as_posix())
+            if {".git", ".orch"}.intersection(resolved.relative_to(workspace).parts):
+                raise ValueError("Verification input points to internal metadata: " + relative.as_posix())
+            if not resolved.exists():
+                return
+            matches.add(relative.as_posix())
+            if candidate.is_symlink() and resolved not in expanded_targets:
+                expanded_targets.add(resolved)
+                for child in _walk_fingerprint_inputs(resolved, excluded):
+                    collect(child)
+
+        if required:
+            candidates = (
+                child for path in workspace.glob(pattern)
+                if not excluded.intersection(path.relative_to(workspace).parts)
+                for child in _walk_fingerprint_inputs(path, excluded)
+            )
+        else:
+            prefix = []
+            for part in Path(pattern).parts:
+                if any(symbol in part for symbol in "*?["):
+                    break
+                prefix.append(part)
+            start = workspace.joinpath(*prefix)
+            candidates = (
+                path for path in _walk_fingerprint_inputs(start, excluded)
+                if plan.matches_path(path.relative_to(workspace).as_posix(), [pattern])
+            )
+        for candidate in candidates:
+            if not excluded.intersection(candidate.relative_to(workspace).parts):
+                collect(candidate)
+        if required and not matches:
+            raise ValueError("Missing required verification input: " + pattern)
+        selected.update(matches)
+    return selected
+
+
+def workspace_fingerprint(
+    workspace: Path, paths: List[str], allowed_files: Optional[List[str]] = None,
+    verification_inputs: Optional[List[str]] = None,
+) -> str:
+    workspace = workspace.resolve()
+    selected = _fingerprint_inputs(workspace, allowed_files or [], required=False)
+    selected.update(_fingerprint_inputs(workspace, verification_inputs or [], required=True))
+    version, entries = workspace_snapshot(workspace, sorted(set(paths) | selected))
+    return _sha256_text(json.dumps([FINGERPRINT_VERSION, version, entries], sort_keys=True))
 
 
 def _is_git_repo(workspace: Path) -> bool:
@@ -539,24 +732,19 @@ def check_locked_tests(
             )
             continue
 
-        # Prefer baseline snapshot when available AND git diff is unavailable or empty on untracked files;
-        # specifically: use git diff if tracked, or fallback to baseline snapshot.
-        diff_text = _get_git_diff(ws, rel)
-        hash_changed = False
-        if diff_text is not None:
-            diff_sources[rel] = "git"
-            if not diff_text and rel in manifest:
-                # Check if snapshot differs (e.g., changes already committed during run)
-                snap_diff, snap_changed = _get_snapshot_diff(ws, run_dir, rel, manifest)
-                if snap_changed and snap_diff is not None:
-                    diff_text = snap_diff
-                    hash_changed = True
-                    diff_sources[rel] = "baseline_snapshot"
+        snap_diff, hash_changed = _get_snapshot_diff(ws, run_dir, rel, manifest)
+        if snap_diff is None and manifest.get(rel, {}).get("exists"):
+            violations.append({
+                "file": rel, "rule": "baseline_unavailable",
+                "detail": "The recorded snapshot is unavailable. Recover the baseline before delivery.",
+            })
+            continue
+        if snap_diff is not None:
+            diff_text = snap_diff
+            diff_sources[rel] = "baseline_snapshot"
         else:
-            snap_diff, snap_changed = _get_snapshot_diff(ws, run_dir, rel, manifest)
-            diff_text = snap_diff or ""
-            hash_changed = snap_changed
-            diff_sources[rel] = "baseline_snapshot" if rel in manifest else "none"
+            diff_text = _get_git_diff(ws, rel) or ""
+            diff_sources[rel] = "git" if _git_is_tracked(ws, rel) else "none"
 
         if integrity_mode == "benchmark" and (bool(diff_text.strip()) or hash_changed):
             violations.append(

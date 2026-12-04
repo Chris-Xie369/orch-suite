@@ -86,10 +86,19 @@
         "additionalProperties": false,
         "required": ["command", "exit_code", "stdout_sha256"],
         "properties": {
+          "evidence_id": { "type": "string" },
           "command": { "type": "string" },
           "exit_code": { "type": "integer" },
           "stdout_sha256": { "type": "string" }
         }
+      }
+    },
+    "review": {
+      "type": "object",
+      "required": ["binding", "verdicts"],
+      "properties": {
+        "binding": { "type": "object" },
+        "verdicts": { "type": "object" }
       }
     },
     "blockers": {

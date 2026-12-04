@@ -1,6 +1,6 @@
-# Orchestration Suite Rules
+# OrchLedger Rules
 
-These rules apply whenever `orch-suite` is active in a workspace.
+These rules apply whenever OrchLedger is active in a workspace.
 
 ## 1. Deterministic Ledger First
 

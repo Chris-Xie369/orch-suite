@@ -51,7 +51,7 @@
     },
     "phase": {
       "type": "string",
-      "enum": ["PLANNING", "EXECUTING", "REPLAN_REQUIRED", "REVIEWING", "COMPLETED", "HALTED"]
+      "enum": ["PLANNING", "EXECUTING", "REPLAN_REQUIRED", "REVIEWING", "AWAITING_USER", "COMPLETED", "HALTED"]
     },
     "integrity_mode": {
       "type": "string",
@@ -167,6 +167,12 @@
         "recorded_at": { "type": "string", "format": "date-time" }
       }
     },
+    "owner_session": { "type": "string" },
+    "delegate_sessions": { "type": "array", "items": { "type": "string" } },
+    "resume_phase": { "type": "string", "enum": ["EXECUTING", "REVIEWING"] },
+    "planned_sha256": { "type": "string" },
+    "execution": { "type": "object" },
+    "verification_by_command": { "type": "object", "additionalProperties": { "type": "object" } },
     "model_config": {
       "type": ["object", "null"],
       "additionalProperties": false,
@@ -174,6 +180,15 @@
         "planner": { "$ref": "#/$defs/resolved_role" },
         "executor": { "$ref": "#/$defs/resolved_role" }
       }
+    },
+    "milestone_id": { "type": "string" },
+    "executor_sessions": { "type": "array", "items": { "type": "string" } },
+    "worker_details": { "type": "object" },
+    "integration": { "type": "object" },
+    "integration_review": { "type": "object" },
+    "worktrees": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
     }
   },
   "$defs": {

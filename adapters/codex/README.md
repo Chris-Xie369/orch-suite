@@ -1,4 +1,4 @@
-# OpenAI Codex CLI Adapter (`orch-suite`)
+# OpenAI Codex CLI Adapter (OrchLedger)
 
 This directory provides Codex CLI profile templates, hook mappings, and workspace instructions backed by `core/guard.py --host codex`.
 

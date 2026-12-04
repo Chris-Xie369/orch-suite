@@ -20,6 +20,10 @@ allowed-tools: Bash Read Grep Glob Edit Write
 locks**, **four independent audit gates**, and **compact commander rotation**
 backed by `core/teamwork.py` and `core/orchctl.py`.
 
+Resolve `ORCHCTL` to the absolute path of the installed `core/orchctl.py`
+using the [orchestrator setup](../orchestrator/SKILL.md). Substitute that path
+in tool calls that start a fresh shell.
+
 ## Stage 1: Scope Interview & Immutable Scope Lock (`PLANNING`)
 
 Conduct a brief scope interview to confirm goals, milestone boundaries,
@@ -27,12 +31,12 @@ explicit `in_scope` / `out_of_scope` lists, and integrity tier (`development`,
 `demo`, or `benchmark`), then lock the specification:
 
 ```bash
-python3 core/orchctl.py init \
+python3 "$ORCHCTL" init \
   --mode orch-teamwork \
   --integrity benchmark \
   --lock-test tests/unit/test_contract.py
 
-python3 core/orchctl.py teamwork --action lock-scope \
+python3 "$ORCHCTL" teamwork --action lock-scope \
   --scope-json '{"goal":"Platform migration","milestones":["M1","M2"],"in_scope":["core"],"out_of_scope":["ui"]}'
 ```
 
@@ -41,7 +45,7 @@ overwrites (`ScopeLockedError`).
 
 ## Stage 2: Milestone Execution (`EXECUTING`)
 
-Transition into `EXECUTING` for the active milestone (`current_milestone`) and
+Register a plan with `orchctl scope --plan-path`, then transition into `EXECUTING` for the active milestone (`current_milestone`) and
 delegate implementation within `allowed_write_paths` and `negative_constraints`.
 Use `orchctl.py replan` if `scope_drift` or `decision_ambiguity` occurs.
 
@@ -57,13 +61,15 @@ across all four gates (see [references/four-gates.md](./references/four-gates.md
 4. `handoff_completeness`
 
 ```bash
-python3 core/orchctl.py phase --to REVIEWING --reason "M1 ready for four-gate audit"
-python3 core/orchctl.py verify -- pytest tests/ -v
-python3 core/orchctl.py teamwork --action gate --milestone M1 --gate spec_conformance --passed --reviewer auditor-1
-python3 core/orchctl.py teamwork --action gate --milestone M1 --gate test_integrity --passed --reviewer auditor-2
-python3 core/orchctl.py teamwork --action gate --milestone M1 --gate security_and_regressions --passed --reviewer auditor-3
-python3 core/orchctl.py teamwork --action gate --milestone M1 --gate handoff_completeness --passed --reviewer auditor-4
+python3 "$ORCHCTL" phase --to REVIEWING --reason "M1 ready for four-gate audit"
+python3 "$ORCHCTL" verify -- pytest tests/ -v
+python3 "$ORCHCTL" teamwork --action gate --milestone M1 --gate spec_conformance --passed --reviewer "<host>:<reviewer-session-id>" --evidence-ref "<evidence-id>"
+python3 "$ORCHCTL" teamwork --action gate --milestone M1 --gate test_integrity --passed --reviewer "<host>:<reviewer-session-id>" --evidence-ref "<evidence-id>"
+python3 "$ORCHCTL" teamwork --action gate --milestone M1 --gate security_and_regressions --passed --reviewer "<host>:<reviewer-session-id>" --evidence-ref "<evidence-id>"
+python3 "$ORCHCTL" teamwork --action gate --milestone M1 --gate handoff_completeness --passed --reviewer "<host>:<reviewer-session-id>" --evidence-ref "<evidence-id>"
 ```
+
+Use a passing verification record’s `evidence_id` for each gate. Delegate the reviewer sessions before they submit verdicts. An executor session cannot approve its own milestone.
 
 If a gate fails, fix defects or record `orchctl.py verifier-reject` (hard
 circuit breaker trips at `max_verifier_rejections = 2`).
@@ -74,15 +80,18 @@ Rotate the commander cleanly with a compact `schemas/handoff.schema.json`
 record (refused by `GateAuditError` if any gate is missing or failed):
 
 ```bash
-python3 core/orchctl.py teamwork --action rotate \
+python3 "$ORCHCTL" teamwork --action rotate \
   --milestone M1 \
   --summary "M1 delivered and all four gates passed" \
   --completed-step "M1" \
   --remaining-step "M2"
 ```
 
-When the final milestone finishes rotation, close the run cleanly:
+Rotation returns the run to planning for the next milestone. Register its plan, execute it, and collect fresh evidence. After rotating the final milestone, close the run:
 
 ```bash
-python3 core/orchctl.py close --status COMPLETED --reason "All milestones audited and delivered"
+python3 "$ORCHCTL" close --status COMPLETED --reason "All milestones audited and delivered"
 ```
+
+
+If the final delivery fingerprint changes after rotation, run `teamwork --action reopen-review --milestone <final-id>`, rerun any stale verification, collect all four gate verdicts, and rotate again. The previous handoff is retained under the run's `handoffs/history/`.

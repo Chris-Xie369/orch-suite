@@ -1,13 +1,13 @@
 English | [简体中文](README.zh-CN.md)
 
-# `orch-suite` — Multi-Agent Orchestration Suite
+# OrchLedger
 
-A vendor-neutral, cross-platform multi-agent orchestration skill suite built on a **zero-dependency Python 3.8+ deterministic core**, portable `agentskills.io` skills, and thin host adapters for **Antigravity**, **Claude Code**, **OpenAI Codex CLI**, **OpenCode**, and **Hermes-Agent**.
+A cross-host agent delivery ledger for plans, verification evidence, and review decisions. It uses the Python 3.9+ standard library and supports Antigravity, Claude Code, Codex CLI, OpenCode, and Hermes. The full bundle includes five orchestration skills.
 
 ## Architecture
 
 1. **Portable Skill Layer (`skills/`)**: Five composable skills strictly conforming to the 6 portable `agentskills.io` YAML frontmatter fields (`<= 500` lines each).
-2. **Deterministic Core (`core/`)**: Pure Python 3.8+ standard-library modules (zero third-party runtime dependencies) governing run mutex locks, ledger counters, hard circuit breakers, AST/diff test anti-tampering, SQLite WAL message boards, Git Worktree wave isolation, four-gate milestone auditing, and four-host hook wire protocols.
+2. **Deterministic Core (`core/`)**: Pure Python 3.9+ standard-library modules (zero third-party runtime dependencies) governing run mutex locks, ledger counters, hard circuit breakers, AST/diff test anti-tampering, SQLite WAL message boards, Git Worktree wave isolation, four-gate milestone auditing, and four-host hook wire protocols.
 3. **Platform Adapters (`adapters/` & root `plugin.json`/`hooks.json`)**: Thin native mappings for Antigravity, Claude Code, Codex CLI, OpenCode, and Hermes-Agent.
 
 ## Skills
@@ -24,22 +24,22 @@ A vendor-neutral, cross-platform multi-agent orchestration skill suite built on 
 
 ### Install
 
-**Official In-Agent Install (Recommended):**
-```text
-# Inside Claude Code
-/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+Use Antigravity's built-in Orchestrator, `/boost`, `/swarm`, and `/teamwork` for native orchestration. To record cross-host delivery evidence, install the ledger bundle with its CLI, plan schema, and hooks. The hooks enforce delivery checks once a workspace run is active.
 
-# Or via Antigravity CLI
-agy plugin install https://github.com/Chris-Xie369/orch-suite
+```bash
+python3 scripts/install.py install --host antigravity
+python3 scripts/install.py install --host antigravity --bundle full
 ```
 
-**Via `scripts/install.py`:**
-```bash
-# Preview installation without modifying disk
-python3 scripts/install.py install --host claude-code --skills orchestrator,boost --dry-run
+The first command installs the ledger. The second explicitly selects the full skill bundle. Exit Antigravity before switching an existing installation. The installer moves the prior bundle to the reported `backup` path. To roll back, exit Antigravity, move the current bundle outside the plugin directory, and move `backup` back to the reported `dest`. Restart the client to load that bundle. Run records live under each project's `.orch/`.
 
-# Install full bundle for a target host
-python3 scripts/install.py install --host antigravity --all --dest /path/to/plugin-dir
+Claude Code users can install from the project marketplace or use the installer. For other hosts, select the matching `--host`.
+
+```text
+/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+```
+
+```bash
 python3 scripts/install.py install --host claude-code --all --dest /path/to/claude-plugin
 python3 scripts/install.py install --host codex --all --dest /path/to/codex-orch
 python3 scripts/install.py install --host opencode --all --dest /path/to/opencode-orch
@@ -52,25 +52,81 @@ python3 scripts/install.py install --host hermes --all --dest /path/to/hermes-or
 python3 scripts/install.py doctor
 ```
 
-### CLI Controller (`core/orchctl.py`)
+### Complete a task from an external project
+
+From your project root, point `ORCHCTL` to the absolute path of the installed controller. This example assumes your project uses pytest and already has `tests/unit/test_target.py` and `src/target.py`. Adapt the two paths to your project and confirm the plan before switching to execution.
 
 ```bash
-python3 core/orchctl.py route --prompt "Debug intermittent race condition in worker queue"
-python3 core/orchctl.py config show
-python3 core/orchctl.py config ui
-python3 core/orchctl.py config set --scope global --planner <planner-model>:high --executor <executor-model>:medium
-python3 core/orchctl.py init --mode orch-loop --lock-test tests/unit/test_target.py --allow-write src/target.py
-python3 core/orchctl.py phase --to EXECUTING --reason "Plan approved"
-python3 core/orchctl.py verify -- pytest tests/ -v
-python3 core/orchctl.py close --status COMPLETED --reason "Verified"
+ORCHCTL="/path/to/plugin-dir/core/orchctl.py"
+python3 "$ORCHCTL" init --mode orch-loop --lock-test tests/unit/test_target.py --allow-write src/target.py
 ```
 
-In chat, `/orch-suite:orchestrator` also supports `config` inspection/updates (`config`, `config set ...`, `config reset`) using your active host's live discovered models and per-run overrides (e.g. `/orch-suite:orchestrator <planner-model>:high <executor-model>:low <task>`). Defaults are vendor-neutral (`planner: inherit/high`, `executor: inherit/medium`) with 3-tier precedence (`override > .orch/config.json > ~/.orch-suite/config.json > defaults`).
+Save the following as `plan.json` in your project root for this terminal walkthrough. Replace `<run-id>` with the ID from `init`, set the current timestamp, and adapt the plan to your task.
+
+```json
+{
+  "schema_version": "1.0.0",
+  "plan_id": "fix-target",
+  "run_id": "<run-id>",
+  "goal": "Fix target behavior",
+  "created_at": "2026-12-05T00:00:00Z",
+  "scope": {
+    "allowed_files": ["src/target.py"],
+    "forbidden_files": [],
+    "locked_tests": ["tests/unit/test_target.py"]
+  },
+  "steps": [
+    {"id": "1", "title": "Fix target", "files": ["src/target.py"], "changes": "Fix the reported defect", "verification": "Run pytest"}
+  ],
+  "verification_commands": [
+    {"command": "python3 -m pytest tests/ -v", "expected_exit_code": 0, "required": true}
+  ],
+  "replan_conditions": [],
+  "negative_constraints": []
+}
+```
+
+```bash
+python3 "$ORCHCTL" scope --plan-path plan.json
+python3 "$ORCHCTL" phase --to EXECUTING --reason "Plan approved"
+```
+
+Apply the planned change to `src/target.py`.
+
+```bash
+python3 "$ORCHCTL" phase --to REVIEWING --reason "Implementation ready for review"
+python3 "$ORCHCTL" verify -- python3 -m pytest tests/ -v
+python3 "$ORCHCTL" audit-tests
+```
+
+Close only after verification and the locked-test audit succeed.
+
+```bash
+python3 "$ORCHCTL" close --status COMPLETED --reason "Verified"
+```
+
+Use `python3 "$ORCHCTL" config show` or `python3 "$ORCHCTL" config ui` to inspect or change model settings.
+
+In chat, `/orch-suite:orchestrator` also supports `config` inspection/updates (`config`, `config set ...`, `config reset`) using your active host's live discovered models and per-run overrides (e.g. `/orch-suite:orchestrator <planner-model>:high <executor-model>:low <task>`). Defaults are vendor-neutral (`planner: inherit/high`, `executor: inherit/medium`) with 3-tier precedence (`override > .orch-suite.json > ~/.orch-suite/config.json > defaults`).
+
+During execution, change the scope through a replan. If the plan or code changes after verification, run the required checks again. For an older in-progress run without a frozen plan, replan and register its plan before verifying. Use `verify --adhoc -- <command>` for diagnostic evidence.
+
+Existing project settings in `.orch/config.json` remain readable when the shared config is absent.
+
+Add `verification_inputs` to the plan for local configuration or fixtures used by verification. Workspace-relative files, directories, and glob patterns must match, and directories are collected recursively. The fingerprint also includes files in the plan's write scope, including Git-ignored files. Run `python3 "$ORCHCTL" version` to identify the version, build fingerprint, and actual installation path.
+
+## Threat Model & Guarantees
+
+OrchLedger is a **deterministic drift-prevention guardrail** for honest-but-fallible agents (including shortcutting around failing tests); it is **not a security sandbox** — OS/filesystem isolation belongs to the host runtime.
+
+- **Enforced in core**: mode mutex locks, `.orch/` core-owned state integrity (`state.json`, `events.jsonl`, `evidence.jsonl`, `baselines/`), locked-test anti-tampering, `close COMPLETED` / `unhalt` state-machine preconditions, and segmented `orchctl` exemption checks.
+- **Best-effort pre-tool**: shell mutation heuristics before execution. When no run is active or a `PreToolUse` check passes, the guard **defers** to the host's built-in permission flow instead of auto-approving (`{}` on Claude Code and Codex, `"allow"` on Antigravity `PreToolUse`). Antigravity uses `"auto_approve"` for automatic approval and expects `{}` from `PostToolUse`.
+- **Prompted**: negative constraints and context reminders injected on prompt submission.
 
 ## Verification & Compliance
 
 ```bash
-pytest tests/unit/ tests/hooks/ tests/triggers/ tests/e2e/ -v
+pytest tests/unit/ tests/hooks/ tests/triggers/ tests/e2e/ tests/adversarial/ -v
 python3 scripts/validate_all.py
 python3 scripts/install.py doctor
 agy plugin validate --strict .

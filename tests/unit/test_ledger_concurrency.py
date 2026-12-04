@@ -8,6 +8,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from conftest import stage_plan
 from core import ledger
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -61,6 +62,7 @@ def test_multithread_record_step_preserves_exact_count_and_events(tmp_path: Path
         run_id="thread-race",
         limits={"max_steps_per_execution": 100},
     )
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="approved")
 
     def worker(worker_id: int) -> None:
@@ -95,6 +97,7 @@ def test_orchctl_challenge_and_verifier_reject_cli_circuit_breakers(tmp_path: Pa
         )
 
     assert run_cli("init", "--mode", "orch-boost", "--run-id", "boost-1").returncode == 0
+    stage_plan(ledger.load_active_run(str(tmp_path)))
     assert run_cli("phase", "--to", "EXECUTING", "--reason", "go").returncode == 0
 
     assert run_cli("challenge", "--reason", "round 1 flaw").returncode == 0

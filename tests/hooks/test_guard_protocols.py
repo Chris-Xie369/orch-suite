@@ -10,6 +10,7 @@ from typing import Any, Dict
 
 import pytest
 
+from conftest import stage_plan
 from core import evidence, guard, ledger
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -52,7 +53,7 @@ def _build_raw_payload(host: str, event: str, cwd: Path, **extra: Any) -> Dict[s
 @pytest.mark.parametrize(
     "event", ["PreToolUse", "PostToolUse", "Stop", "UserPromptSubmit"]
 )
-def test_idle_workspace_explicit_allow_and_antigravity_never_empty(
+def test_idle_workspace_defers_and_never_auto_approves(
     tmp_path: Path, host: str, event: str
 ) -> None:
     raw_event = "PreInvocation" if (host == "antigravity" and event == "UserPromptSubmit") else event
@@ -60,21 +61,21 @@ def test_idle_workspace_explicit_allow_and_antigravity_never_empty(
     out, decision = guard.process_hook_stdin(host, raw_event, json.dumps(raw_payload))
 
     assert decision.allowed is True
+    assert decision.action == "defer"
     assert isinstance(out, dict)
-    assert out != {}
 
     if host == "antigravity":
-        assert out["decision"] == "allow"
-    elif host == "claude-code":
-        if event == "PreToolUse":
-            assert out["hookSpecificOutput"]["permissionDecision"] == "allow"
-        else:
-            assert out["continue"] is True
-    elif host == "codex":
-        assert out["decision"] == "approve"
-        assert out["continue"] is True
+        expected = {
+            "PreToolUse": {"decision": "allow"},
+            "PostToolUse": {},
+            "PreInvocation": {},
+            "Stop": {"decision": "allow"},
+        }
+        assert out == expected[raw_event]
+    elif host in ("claude-code", "codex"):
+        assert out == {}
     elif host == "hermes":
-        assert out["action"] == "allow"
+        assert out["action"] == "defer"
         assert out["fail_closed"] is True
 
 
@@ -133,6 +134,7 @@ def test_executing_write_scope_lock_and_post_tool_integrity_replan(tmp_path: Pat
         allowed_write_paths=["src/app.py"],
     )
     evidence.capture_baselines(tmp_path, run.run_dir, ["tests/test_app.py"])
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="approved")
 
     # Outside allowed_write_paths -> blocked
@@ -186,6 +188,8 @@ def test_stop_requires_passing_evidence_in_executing_or_reviewing(
     tmp_path: Path, host: str
 ) -> None:
     run = ledger.init_run(str(tmp_path), "orch-loop", run_id="run-stop")
+    argv = [sys.executable, "-c", "print('ok')"]
+    stage_plan(run, argv)
     run.transition_phase("EXECUTING", reason="approved")
     run.transition_phase("REVIEWING", reason="ready")
 
@@ -200,8 +204,7 @@ def test_stop_requires_passing_evidence_in_executing_or_reviewing(
         assert out_block["action"] == "deny"
 
     # Record passing verification -> Stop allowed
-    rec = evidence.run_and_record(tmp_path, run.run_dir, [sys.executable, "-c", "print('ok')"])
-    run.update_verification(rec)
+    assert run.verify(argv, timeout=10)[0] == 0
 
     out_allow, dec_allow = guard.process_hook_stdin(host, "Stop", stop_payload)
     assert dec_allow.allowed is True
@@ -262,6 +265,7 @@ def test_codex_cli_fail_closed_exit_code_2(tmp_path: Path) -> None:
 
 def test_post_tool_consecutive_failures_and_halted_state_blocking(tmp_path: Path) -> None:
     run = ledger.init_run(str(tmp_path), "orch-loop", run_id="run-fail-hook")
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="approved")
 
     fail_payload = json.dumps(
@@ -276,19 +280,21 @@ def test_post_tool_consecutive_failures_and_halted_state_blocking(tmp_path: Path
     )
     out1, dec1 = guard.process_hook_stdin("antigravity", "PostToolUse", fail_payload)
     assert dec1.allowed is True
-    assert out1["decision"] == "allow"
+    assert out1 == {}
 
     out2, dec2 = guard.process_hook_stdin("antigravity", "PostToolUse", fail_payload)
     assert dec2.allowed is False
     assert dec2.replan_trigger == "consecutive_failures"
-    assert out2["decision"] == "deny"
+    assert out2 == {}
     assert run.load()["phase"] == "REPLAN_REQUIRED"
 
     # Trip hard circuit breaker (escalations 2 and 3)
     run.transition_phase("PLANNING", reason="replan")
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="retry")
     run.trigger_replan("scope_drift", "drift")
     run.transition_phase("PLANNING", reason="replan 2")
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="retry 2")
     halted_state = run.trigger_replan("decision_ambiguity", "ambiguous")
     assert halted_state["phase"] == "HALTED"
@@ -315,8 +321,9 @@ def test_post_tool_consecutive_failures_and_halted_state_blocking(tmp_path: Path
         "PreInvocation",
         json.dumps(_build_raw_payload("antigravity", "PreInvocation", tmp_path)),
     )
-    assert dec_inv.allowed is False
-    assert out_inv["terminationBehavior"] == "terminate"
+    assert dec_inv.allowed is True
+    assert out_inv["terminationBehavior"] == ""
+    assert "HALTED" in out_inv["injectSteps"][0]["systemMessage"]["systemMessage"]
 
     out_stop, dec_stop = guard.process_hook_stdin(
         "antigravity",

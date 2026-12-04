@@ -34,14 +34,17 @@ backed by `core/orchctl.py` and `.orch/runs/<run-id>/state.json`:
 
 ## Locating `orchctl.py` Across Hosts & External Repos
 
-When running inside any workspace (including external projects), resolve `ORCHCTL` first instead of assuming `./core/orchctl.py` exists in the current directory:
+For a custom installation, set `ORCHCTL` to the installed controller’s absolute path. Otherwise, resolve `ORCHCTL` first instead of assuming `./core/orchctl.py` exists in the current directory:
 
 ```bash
 for p in \
+  "${ORCHCTL:-}" \
   "${CLAUDE_PLUGIN_ROOT:-}/core/orchctl.py" \
   "$HOME/.claude/plugins/orch-suite/core/orchctl.py" \
   "$HOME/.gemini/config/plugins/orch-suite/core/orchctl.py" \
   "$HOME/.codex/orch-suite/core/orchctl.py" \
+  "$HOME/.config/opencode/orch-suite/core/orchctl.py" \
+  "$HOME/.hermes/plugins/orch-suite/core/orchctl.py" \
   "./core/orchctl.py"; do
   if [ -n "$p" ] && [ -f "$p" ]; then ORCHCTL="$p"; break; fi
 done
@@ -49,7 +52,7 @@ done
 
 ## Model & Effort Configuration (Cross-Host)
 
-Built-in vendor-neutral defaults are `planner: inherit (effort=high)` and `executor: inherit (effort=medium)`. Precedence is strictly: **single-run override > project config (`.orch/config.json`) > global config (`~/.orch-suite/config.json`) > defaults**. Open model identifiers (any host-configured model ID or `inherit`) and efforts (`low`, `medium`, `high`, `xhigh`, `max`, `inherit`) are supported.
+Built-in vendor-neutral defaults are `planner: inherit (effort=high)` and `executor: inherit (effort=medium)`. Precedence is strictly: **single-run override > project config (`.orch-suite.json`) > global config (`~/.orch-suite/config.json`) > defaults**. Open model identifiers (any host-configured model ID or `inherit`) and efforts (`low`, `medium`, `high`, `xhigh`, `max`, `inherit`) are supported.
 
 ### 1. Chat-Based Config Inspection & Persistence (No Manual File Edits)
 Never tell the user to manually edit config files. Execute via `orchctl.py config`:
@@ -105,18 +108,15 @@ Choose `--integrity`:
 
 - Do **not** modify implementation files or tests while `phase == "PLANNING"`.
 - Inspect files, identify root causes, and draft a plan matching
-  `schemas/plan.schema.json` (goal, `scope`, ordered `steps`,
-  `verification_commands`, `replan_conditions`, `negative_constraints`).
+  `schemas/plan.schema.json` inside the active run's `artifacts/` directory. Use the exact run ID and record each required command with its expected exit code. Include the goal, `scope`, ordered `steps`,
+  `verification_commands`, `replan_conditions`, and `negative_constraints`. Optionally set `test_collection` to a read-only project command that prints JSON arrays named `tests` and `skipped`, each containing stable test IDs.
 - Record the scope and transition to `EXECUTING`:
 
 ```bash
-python3 core/orchctl.py scope \
-  --plan-path .orch/runs/<run-id>/plan.json \
-  --allow-write src/foo.py \
-  --lock-test tests/test_foo.py \
-  --constraint "Do not modify public API signatures"
+python3 "$ORCHCTL" scope \
+  --plan-path ".orch/runs/<run-id>/artifacts/plan.json"
 
-python3 core/orchctl.py phase --to EXECUTING --reason "Plan approved"
+python3 "$ORCHCTL" phase --to EXECUTING --reason "Plan approved"
 ```
 
 ### Phase 2: `EXECUTING` (Scoped Execution)
@@ -142,7 +142,7 @@ and recovery rules):
 Trigger command:
 
 ```bash
-python3 core/orchctl.py replan \
+python3 "$ORCHCTL" replan \
   --trigger scope_drift \
   --reason "Fixing bug requires updating core/helper.py outside allowed_write_paths"
 ```
@@ -151,7 +151,7 @@ Once in `REPLAN_REQUIRED`, produce a compact `schemas/handoff.schema.json`
 summary and return to read-only planning:
 
 ```bash
-python3 core/orchctl.py phase --to PLANNING --reason "Handoff submitted for replan"
+python3 "$ORCHCTL" phase --to PLANNING --reason "Handoff submitted for replan"
 ```
 
 ### Phase 4: `REVIEWING` & Delivery
@@ -160,16 +160,16 @@ Before stopping or claiming completion:
 
 1. Transition to `REVIEWING`:
    ```bash
-   python3 core/orchctl.py phase --to REVIEWING --reason "Implementation complete; verifying"
+   python3 "$ORCHCTL" phase --to REVIEWING --reason "Implementation complete; verifying"
    ```
-2. Run real verification through the evidence recorder (never paraphrase results):
+2. Run every required verification command exactly as recorded in the frozen plan:
    ```bash
-   python3 core/orchctl.py verify -- pytest tests/ -v
+   python3 "$ORCHCTL" verify -- pytest tests/ -v
    ```
 3. Confirm `audit-tests` reports `ok: true` and `exit_code == 0`.
 4. Close the run cleanly:
    ```bash
-   python3 core/orchctl.py close --status COMPLETED --reason "All checks verified"
+   python3 "$ORCHCTL" close --status COMPLETED --reason "All checks verified"
    ```
 
 ## Hard Circuit Breaker (`HALTED`)
@@ -179,6 +179,10 @@ automatically trips the circuit breaker and sets `phase = "HALTED"`.
 
 When `HALTED`:
 - Stop all edits immediately.
-- Run `python3 core/orchctl.py status` to print the full diagnostic report.
+- Run `python3 "$ORCHCTL" status` to print the full diagnostic report.
 - Present the escalation history and blockers to the user; never clear or
   re-initialize a halted run without explicit user direction.
+- Recovery from `HALTED` is **human-only**: the agent is blocked from running
+  `orchctl.py unhalt` or `orchctl.py close` while halted. Ask the user to run
+  `python3 "$ORCHCTL" unhalt --run-id <run-id> --confirm <run-id> --note "..."`
+  in their own terminal once they have reviewed the diagnostics.

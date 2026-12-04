@@ -25,7 +25,7 @@ concurrent append-only reads and writes:
 
 - Independent `@verifier` reviews each worker's changes against locked tests
   and acceptance criteria.
-- Record rejections with `python3 core/orchctl.py verifier-reject --reason "..."`.
+- Record rejections with `python3 "$ORCHCTL" verifier-reject --reason "..."`.
 - At `verifier_rejections == 2`, `core/ledger.py` trips the hard circuit
   breaker (`phase = "HALTED"`) and halts the swarm for human triage.
 

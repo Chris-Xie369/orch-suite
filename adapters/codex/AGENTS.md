@@ -1,6 +1,6 @@
-# Codex CLI Orchestration Instructions (`orch-suite`)
+# Codex CLI Orchestration Instructions (OrchLedger)
 
-When operating under `orch-suite` in Codex CLI:
+When operating under OrchLedger in Codex CLI:
 
 1. Follow `skills/orchestrator/SKILL.md` for single-session read-only planning (`orch-planner` profile), scoped execution (`orch-executor` profile), automatic replan triggers, and evidence-gated review.
 2. Manage `.orch/runs/<run-id>/state.json` exclusively through `python3 core/orchctl.py`.

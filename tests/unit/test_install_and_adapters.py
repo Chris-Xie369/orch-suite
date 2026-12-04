@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from conftest import stage_plan
 from core import guard, ledger, worktree
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -141,6 +144,8 @@ def test_install_doctor_passes_all_probes() -> None:
 def test_guard_enforces_parallel_lock_for_worker_id(tmp_path: Path) -> None:
     (tmp_path / "src").mkdir()
     run = ledger.init_run(str(tmp_path), "orch-swarm", run_id="swarm-lock-test")
+    run.update_scope(allowed_write_paths=["src/a.py", "src/b.py"])
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="wave 1")
     worktree.write_parallel_lock(
         tmp_path,
@@ -174,4 +179,89 @@ def test_guard_enforces_parallel_lock_for_worker_id(tmp_path: Path) -> None:
         "antigravity", "PreToolUse", json.dumps(payload_good)
     )
     assert dec_good.allowed is True
+    assert dec_good.action == "defer"
     assert out_good["decision"] == "allow"
+
+
+def test_opencode_installed_adapter_checks_external_project(tmp_path: Path) -> None:
+    import os
+    import shutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is unavailable")
+
+    dest = tmp_path / "installed OrchLedger bundle"
+    project = tmp_path / "external repository"
+    project.mkdir()
+    subprocess.run(
+        [sys.executable, str(REPO_ROOT / "scripts/install.py"), "install",
+         "--host", "opencode", "--all", "--dest", str(dest)],
+        check=True, capture_output=True,
+    )
+    config = json.loads((dest / "opencode.json").read_text(encoding="utf-8"))
+    script = """
+const plugin = (await import(process.argv[1])).default;
+const hooks = await plugin.server({ directory: process.argv[2] });
+try {
+  await hooks["tool.execute.before"](
+    {tool: "bash", sessionID: "fixture", callID: "fixture"}, { args: { command: "touch sample.txt" } });
+  console.log("deferred");
+} catch (error) {
+  console.log(error.message);
+}
+"""
+    command = [node, "--input-type=module", "-e", script, config["plugin"][0], str(project)]
+    env = dict(os.environ, ORCH_SUITE_PYTHON=sys.executable)
+    result = subprocess.run(command, cwd=project, env=env, check=True, capture_output=True, text=True)
+    assert result.stdout.strip() == "deferred"
+    ledger.init_run(str(project), "orch-loop")
+    result = subprocess.run(command, cwd=project, env=env, check=True, capture_output=True, text=True)
+    assert "Blocked in read-only phase" in result.stdout
+
+
+def test_antigravity_ledger_default_and_upgrade_preserve_full_bundle(tmp_path: Path) -> None:
+    dest = tmp_path / "installed OrchLedger bundle"
+
+    def install(*flags):
+        result = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "scripts/install.py"), "install",
+             "--host", "antigravity", "--dest", str(dest), *flags],
+            text=True, capture_output=True, check=True,
+        )
+        return json.loads(result.stdout)
+
+    assert install()["bundle"] == "ledger"
+    assert not (dest / "skills").exists()
+    assert not (dest / "rules").exists()
+    assert (dest / "hooks.json").is_file()
+    assert install("--bundle", "full")["skills"] == ["boost", "orchestrator", "route", "swarm", "teamwork"]
+    (dest / "custom.txt").write_text("local")
+    dry = install("--dry-run")
+    assert dry["replaces_existing"] is True and (dest / "skills/swarm/SKILL.md").is_file()
+    switched = install()
+    assert not (dest / "skills").exists()
+    backup = Path(switched["backup"])
+    assert dest.parent.resolve() in backup.parents and (backup / "skills/swarm/SKILL.md").is_file()
+    assert (backup / "custom.txt").read_text() == "local"
+    dest.rename(tmp_path / "ledger-copy")
+    backup.rename(dest)
+    assert (dest / "skills/swarm/SKILL.md").is_file()
+
+
+def test_controller_diagnostics_identify_the_installed_build(tmp_path: Path) -> None:
+    def install(name, *flags):
+        target = tmp_path / name
+        subprocess.run([sys.executable, str(REPO_ROOT / "scripts/install.py"), "install",
+                        "--host", "antigravity", "--dest", str(target), *flags],
+                       capture_output=True, check=True)
+        raw = subprocess.check_output([sys.executable, str(target / "core/orchctl.py"), "version"], text=True)
+        return target, json.loads(raw)
+
+    ledger_dest, ledger_info = install("ledger install")
+    full_dest, full_info = install("full install", "--bundle", "full")
+    assert ledger_info["name"] == "OrchLedger"
+    assert ledger_info["version"] == full_info["version"]
+    assert ledger_info["build_id"] != full_info["build_id"]
+    assert Path(ledger_info["install_path"]) == ledger_dest.resolve()
+    assert Path(full_info["install_path"]) == full_dest.resolve()

@@ -87,6 +87,16 @@
         }
       }
     },
+    "verification_inputs": {
+      "type": "array",
+      "description": "Required workspace files, directories or globs to fingerprint, including Git-ignored inputs.",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "test_collection": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional command printing JSON with tests and skipped arrays of stable test identifiers."
+    },
     "replan_conditions": {
       "type": "array",
       "items": {

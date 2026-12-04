@@ -19,7 +19,7 @@ This reference defines the five deterministic replan triggers tracked in
 When a trigger fires manually or via `guard.py`:
 
 ```bash
-python3 core/orchctl.py replan \
+python3 "$ORCHCTL" replan \
   --trigger <trigger_id> \
   --reason "<concise root cause>"
 ```
@@ -49,7 +49,7 @@ matching `schemas/handoff.schema.json`:
 Then return the ledger to read-only `PLANNING`:
 
 ```bash
-python3 core/orchctl.py phase --to PLANNING --reason "Handoff ready for planner review"
+python3 "$ORCHCTL" phase --to PLANNING --reason "Handoff ready for planner review"
 ```
 
 ## Hard Circuit Breaker (`HALTED`)
@@ -61,12 +61,12 @@ Hard thresholds are immutable during a run:
 
 When `counters.escalations >= 3`:
 1. `core/ledger.py` sets `circuit_breaker.tripped = true` and `phase = "HALTED"`.
-2. `core/guard.py` blocks all subsequent mutating tool calls and `UserPromptSubmit` turns across Antigravity, Claude Code, Codex, and Hermes.
+2. `core/guard.py` blocks recognized mutating tool calls. User prompts still receive diagnostic context, and read-only inspection can continue.
 3. Inspect diagnostics:
    ```bash
-   python3 core/orchctl.py status
+   python3 "$ORCHCTL" status
    ```
-4. Present the escalation history, last verification record, and unresolved blockers to the user. Only after human review should an operator explicitly close the halted run:
+4. Present the escalation history, last verification record, and unresolved blockers to the user. After reviewing the diagnostics, the operator can recover the run to `PLANNING` from their terminal:
    ```bash
-   python3 core/orchctl.py close --status HALTED --reason "Acknowledged by operator"
+   python3 "$ORCHCTL" unhalt --run-id <run-id> --confirm <run-id> --note "Recovery approved"
    ```

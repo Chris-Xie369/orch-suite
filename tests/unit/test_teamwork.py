@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from core import teamwork
+from conftest import stage_plan
+from core import ledger, teamwork
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -105,6 +106,21 @@ def test_orchctl_teamwork_cli_flow(tmp_path: Path) -> None:
     assert (
         run_cli("teamwork", "--action", "lock-scope", "--scope-json", scope_json).returncode == 0
     )
+    run = ledger.load_active_run(str(tmp_path))
+    argv = [sys.executable, "-c", "print('verified')"]
+    stage_plan(run, argv)
+    run.transition_phase("EXECUTING")
+    run.record_executor("implementer")
+    run.transition_phase("REVIEWING")
+    evidence = json.loads(run_cli("verify", "--", *argv).stdout)["evidence"]["evidence_id"]
+    assert run_cli(
+        "teamwork", "--action", "gate", "--gate", "spec_conformance", "--passed",
+        "--reviewer", "implementer", "--evidence-ref", evidence,
+    ).returncode != 0
+    assert run_cli(
+        "teamwork", "--action", "gate", "--gate", "spec_conformance", "--passed",
+        "--reviewer", "qa", "--evidence-ref", "missing",
+    ).returncode != 0
     for gate in teamwork.FOUR_GATES:
         res_gate = run_cli(
             "teamwork",
@@ -117,6 +133,8 @@ def test_orchctl_teamwork_cli_flow(tmp_path: Path) -> None:
             "--passed",
             "--reviewer",
             "qa",
+            "--evidence-ref",
+            evidence,
         )
         assert res_gate.returncode == 0
 

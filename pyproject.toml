@@ -1,8 +1,8 @@
 [project]
 name = "orch-suite"
 version = "0.2.4"
-description = "Cross-platform multi-agent orchestration skill suite with deterministic ledger, test integrity guard, and dual-model planning-execution loop."
-requires-python = ">=3.8"
+description = "OrchLedger cross-host agent delivery ledger for plans, evidence, and reviews."
+requires-python = ">=3.9"
 dependencies = []
 
 [dependency-groups]

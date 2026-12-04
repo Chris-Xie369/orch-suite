@@ -11,7 +11,7 @@
   ],
   "agent": {
     "orch-planner": {
-      "description": "Read-only planner and reviewer for orch-suite runs",
+      "description": "Read-only planner and reviewer for OrchLedger runs",
       "mode": "subagent",
       "permission": {
         "edit": "deny",
@@ -19,7 +19,7 @@
       }
     },
     "orch-executor": {
-      "description": "Scoped executor for orch-suite runs",
+      "description": "Scoped executor for OrchLedger runs",
       "mode": "subagent"
     }
   },

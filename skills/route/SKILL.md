@@ -20,6 +20,10 @@ allowed-tools: Bash Read Grep Glob
 simple questions by scoring the user request through `core/orchctl.py route`
 and checking `.orch/active_run.json` before launching any mode.
 
+Resolve `ORCHCTL` to the absolute path of the installed `core/orchctl.py`
+using the [orchestrator setup](../orchestrator/SKILL.md). Substitute that path
+in tool calls that start a fresh shell.
+
 ## Routing Workflow
 
 ### Step 1: Check Active Run Mutex
@@ -28,7 +32,7 @@ Before routing to a new orchestration skill, inspect whether a run already holds
 the `.orch/active_run.json` mutex lock:
 
 ```bash
-python3 core/orchctl.py status
+python3 "$ORCHCTL" status
 ```
 
 - If an active run exists (`PLANNING`, `EXECUTING`, `REPLAN_REQUIRED`,
@@ -40,7 +44,7 @@ python3 core/orchctl.py status
 ### Step 2: Run Deterministic Classifier
 
 ```bash
-python3 core/orchctl.py route --prompt "<user request>"
+python3 "$ORCHCTL" route --prompt "<user request>"
 ```
 
 The classifier emits JSON with `target`, optional `boost_track`, `confidence`,

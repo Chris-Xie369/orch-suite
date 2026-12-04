@@ -8,6 +8,7 @@ from typing import Any, Dict
 
 import pytest
 
+from conftest import stage_plan
 from core import evidence, guard, ledger
 
 
@@ -45,6 +46,7 @@ def test_path_traversal_blocked_by_benchmark_and_write_scope(tmp_path: Path) -> 
         allowed_write_paths=["src/app.py"],
     )
     evidence.capture_baselines(tmp_path, run.run_dir, ["tests/test_locked.py"])
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="approved")
 
     # Path traversal targeting locked test is blocked in benchmark mode
@@ -209,6 +211,7 @@ def test_windows_backslash_path_traversal_blocked_in_benchmark(tmp_path: Path) -
         allowed_write_paths=["src/app.py"],
     )
     evidence.capture_baselines(tmp_path, run.run_dir, ["tests/test_locked.py"])
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="approved")
 
     _, dec = guard.process_hook_stdin(

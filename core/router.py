@@ -1,4 +1,4 @@
-"""Deterministic bilingual intent router for orch-suite orchestration modes."""
+"""Deterministic bilingual intent router for OrchLedger orchestration modes."""
 
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def _score_rules(text: str, rules: List[_SignalRule]) -> Tuple[int, List[str]]:
 
 
 def classify_intent(prompt: str) -> Dict[str, Any]:
-    """Classify a user prompt into one of the five orch-suite routing targets."""
+    """Classify a user prompt into one of the five OrchLedger routing targets."""
     text = (prompt or "").strip()
     if not text:
         return {
@@ -162,7 +162,7 @@ def classify_intent(prompt: str) -> Dict[str, Any]:
             best_signals = signals
 
     if best_score == 0:
-        if WORKFLOW_ACTION_RE.search(text) and len(text.split()) >= 8:
+        if WORKFLOW_ACTION_RE.search(text) and (len(text.split()) >= 8 or len(re.findall(r"[\u3400-\u9fff]", text)) >= 12):
             return {
                 "target": "orch-loop",
                 "boost_track": None,

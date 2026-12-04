@@ -201,10 +201,16 @@ def write_parallel_lock(
         clean_list: List[str] = []
         for raw in paths:
             norm = _normalize_rel(ws, raw)
-            if norm in owner_by_path and owner_by_path[norm] != worker_id:
+            if not norm or norm == "." or Path(norm).is_absolute():
+                raise WorktreeError("Worker assignment must stay within the workspace: " + raw)
+            overlap = next((
+                other for other, owner in owner_by_path.items() if owner != worker_id
+                and (_matches_pattern(norm, [other]) or _matches_pattern(other, [norm]))
+            ), None)
+            if overlap is not None:
                 raise LockOverlapError(
                     "Path '{0}' assigned to both '{1}' and '{2}'.".format(
-                        norm, owner_by_path[norm], worker_id
+                        norm, owner_by_path[overlap], worker_id
                     )
                 )
             owner_by_path[norm] = worker_id
@@ -237,8 +243,17 @@ def write_parallel_lock(
     return payload
 
 
-def load_parallel_lock(workspace: Path, lock_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
-    target = lock_path or (workspace.resolve() / PARALLEL_LOCK_FILENAME)
+def load_parallel_lock(
+    workspace: Path,
+    lock_path: Optional[Path] = None,
+    run_dir: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    if lock_path is not None:
+        target = lock_path
+    elif run_dir is not None and (Path(run_dir) / "parallel-lock.json").is_file():
+        target = Path(run_dir) / "parallel-lock.json"
+    else:
+        target = workspace.resolve() / PARALLEL_LOCK_FILENAME
     if not target.is_file():
         return None
     data = json.loads(target.read_text(encoding="utf-8"))
@@ -269,10 +284,11 @@ def check_worker_write_allowed(
     worker_id: str,
     target_path: str,
     lock_path: Optional[Path] = None,
+    run_dir: Optional[Path] = None,
 ) -> Tuple[bool, str]:
     """Verify whether worker_id holds write ownership over target_path in .parallel-lock.json."""
     ws = workspace.resolve()
-    lock_data = load_parallel_lock(ws, lock_path=lock_path)
+    lock_data = load_parallel_lock(ws, lock_path=lock_path, run_dir=run_dir)
     if lock_data is None:
         return True, "No .parallel-lock.json active."
 
@@ -308,7 +324,7 @@ def _run_git(workspace: Path, args: List[str]) -> subprocess.CompletedProcess:
 
 def has_uncommitted_changes(worktree_path: Path) -> bool:
     """Return True if worktree_path has staged, unstaged, or untracked files."""
-    proc = _run_git(worktree_path, ["status", "--porcelain"])
+    proc = _run_git(worktree_path, ["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"])
     if proc.returncode != 0:
         raise WorktreeError("Failed to inspect git status in {0}: {1}".format(worktree_path, proc.stderr))
     return bool(proc.stdout.strip())
@@ -356,12 +372,14 @@ def create_worktree(
     wt_path.parent.mkdir(parents=True, exist_ok=True)
     branch_name = "{0}/{1}".format(branch_prefix, safe_worker)
 
-    proc = _run_git(ws, ["worktree", "add", "-b", branch_name, str(wt_path), base_ref])
+    base_commit = commit_id(ws, base_ref)
+    proc = _run_git(ws, ["worktree", "add", "-b", branch_name, str(wt_path), base_commit])
     if proc.returncode != 0:
         raise WorktreeError("Failed to create worktree '{0}': {1}".format(safe_worker, proc.stderr.strip()))
 
     return {
         "worker_id": safe_worker,
+        "base_commit": base_commit,
         "path": str(wt_path),
         "branch": branch_name,
     }
@@ -393,3 +411,63 @@ def remove_worktree(
         raise WorktreeError("Failed to remove worktree '{0}': {1}".format(safe_worker, proc.stderr.strip()))
 
     return {"removed": True, "worker_id": safe_worker, "path": str(wt_path)}
+
+
+def commit_id(workspace: Path, ref: str) -> str:
+    proc = _run_git(workspace, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"])
+    if proc.returncode:
+        raise WorktreeError("Cannot resolve Git commit: " + ref)
+    return proc.stdout.strip()
+
+
+def checked_out_branch(workspace: Path) -> Optional[str]:
+    checked_out = _run_git(workspace, ["symbolic-ref", "--quiet", "HEAD"])
+    ref = checked_out.stdout.strip()
+    if checked_out.returncode or not ref.startswith("refs/heads/"):
+        return None
+    return ref[len("refs/heads/"):]
+
+
+def is_checked_out_branch(workspace: Path, branch: str, commit: str) -> bool:
+    return checked_out_branch(workspace) == branch and commit_id(workspace, "refs/heads/" + branch) == commit
+
+
+def includes_commit(workspace: Path, commit: str, head: str) -> bool:
+    return _run_git(workspace, ["merge-base", "--is-ancestor", commit, head]).returncode == 0
+
+
+def changed_paths(workspace: Path, base: str, head: str) -> List[str]:
+    """List both sides of a rename by treating it as delete plus add."""
+    proc = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", "-z", base, head, "--"],
+        cwd=str(workspace), capture_output=True, check=False, timeout=20,
+    )
+    if proc.returncode:
+        raise WorktreeError("Could not compare worker commit with its base.")
+    return [os.fsdecode(name) for name in proc.stdout.split(b"\0") if name]
+
+
+def create_integration(workspace: Path, run_id: str, base: str) -> Dict[str, Any]:
+    path = workspace / ".orch" / "integration" / run_id
+    branch = "orch/integration-" + run_id
+    path.parent.mkdir(parents=True, exist_ok=True)
+    proc = _run_git(workspace, ["worktree", "add", "-b", branch, str(path), base])
+    if proc.returncode:
+        raise WorktreeError("Could not create integration worktree: " + proc.stderr.strip())
+    return {"path": str(path), "base_commit": base, "branch": branch, "merged": {}}
+
+
+def integrate_commit(path: Path, commit: str) -> str:
+    if has_uncommitted_changes(path):
+        raise DirtyWorktreeError("Preserve or commit local changes in the integration worktree before merging.")
+    old_head = commit_id(path, "HEAD")
+    proc = _run_git(path, ["merge", "--no-edit", "--no-ff", commit])
+    if proc.returncode:
+        conflicts = _run_git(path, ["diff", "--name-only", "--diff-filter=U"]).stdout.splitlines()
+        merge_head = _run_git(path, ["rev-parse", "-q", "--verify", "MERGE_HEAD"])
+        if merge_head.returncode == 0:
+            abort = _run_git(path, ["merge", "--abort"])
+            if abort.returncode or commit_id(path, "HEAD") != old_head:
+                raise WorktreeError("Merge stopped and could not restore the integration worktree: " + str(path))
+        raise WorktreeError("Integration merge failed in {}: {}".format(path, ", ".join(conflicts) or proc.stderr.strip()))
+    return commit_id(path, "HEAD")
