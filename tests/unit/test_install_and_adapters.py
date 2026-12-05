@@ -65,7 +65,7 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
     assert (cc_dest / ".claude-plugin" / "plugin.json").is_file()
     assert (cc_dest / "agents" / "orch-planner.md").is_file()
 
-    codex_dest = tmp_path / "codex-install"
+    codex_dest = tmp_path / "codex install"
     codex_proc = subprocess.run(
         [
             sys.executable,
@@ -83,8 +83,13 @@ def test_install_selective_skills_claude_code_and_dry_run(tmp_path: Path) -> Non
         check=False,
     )
     assert codex_proc.returncode == 0
-    codex_hooks = (codex_dest / "hooks.json").read_text(encoding="utf-8")
-    assert (codex_dest.resolve() / "core" / "guard.py").as_posix() in codex_hooks
+    codex_hooks = json.loads((codex_dest / "hooks.json").read_text(encoding="utf-8"))
+    command = codex_hooks["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    result = subprocess.run(
+        command, shell=True, input=json.dumps({"cwd": str(tmp_path)}),
+        cwd=tmp_path, capture_output=True, text=True, check=True, timeout=15,
+    )
+    assert json.loads(result.stdout) == {}
 
 
 def test_install_antigravity_bundle_passes_agy_strict_validate(tmp_path: Path) -> None:
