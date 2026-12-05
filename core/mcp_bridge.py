@@ -1,4 +1,4 @@
-"""Pure-stdlib JSON-RPC 2.0 stdio MCP server bridging hosts to orch-suite core tools."""
+"""Pure-stdlib JSON-RPC 2.0 stdio MCP server bridging hosts to OrchLedger core tools."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from core import board, evidence, ledger, router, worktree  # noqa: E402
+from core import __version__, board, ledger, router, worktree  # noqa: E402
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
@@ -27,7 +27,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "orch_status",
-        "description": "Read the active orch-suite run ledger diagnostic status for a workspace.",
+        "description": "Read the active OrchLedger run ledger diagnostic status for a workspace.",
         "inputSchema": {
             "type": "object",
             "properties": {"workspace": {"type": "string"}},
@@ -103,13 +103,7 @@ def _dispatch_tool(name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         active = ledger.load_active_run(ws)
         if active is None:
             return {"ok": True, "checked_files": [], "violations": [], "note": "No active run."}
-        state = active.load()
-        return evidence.check_locked_tests(
-            Path(state["workspace_root"]),
-            active.run_dir,
-            list(state.get("locked_tests") or []),
-            integrity_mode=state["integrity_mode"],
-        )
+        return active.audit_locked_tests()
 
     if name == "orch_worktree_analyze":
         ws = Path(str(arguments.get("workspace") or "."))
@@ -155,7 +149,7 @@ def handle_jsonrpc_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "result": {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "orch-suite-bridge", "version": "0.1.0"},
+                "serverInfo": {"name": "orch-suite-bridge", "version": __version__},
             },
         }
 

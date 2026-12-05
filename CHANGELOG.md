@@ -2,7 +2,33 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 # Changelog
 
-All notable changes to `orch-suite` are documented in this file.
+All notable changes to OrchLedger are documented in this file.
+
+## [Unreleased]
+
+### Delivery integrity and installation
+
+- Plans can declare required verification inputs. Delivery checks now fingerprint plan-selected files even when Git ignores them.
+- Final milestone approvals follow the delivery fingerprint. Reopening a final review archives the prior handoff.
+- Swarm review freezes worker commits and the integration revision before verification.
+- OrchLedger is the public display name. Antigravity installs the ledger by default, with the full skill bundle available as an explicit choice. The controller reports its version, build fingerprint, and install path.
+
+
+### Planned delivery
+
+- The ledger validates and freezes the plan and write scope before execution. A change to the plan requires a new planning round.
+- Required test commands record the expected exit code and exact worktree fingerprint. Stop and both completion commands check the same evidence. Use `verify --adhoc -- <command>` to capture diagnostic output.
+- Read-only queries preserve the execution budget. Hosts with tool call IDs record observed writes, and hosts with session IDs can distinguish the owner and delegated sessions. `AWAITING_USER` pauses the workflow.
+
+### Breaking Changes
+- **Hooks Preserve Host Permission Flow (`core/guard.py`)**: Idle workspaces and permitted `PreToolUse` calls delegate to host policy. Claude Code and Codex receive `{}`, Hermes receives `"action": "defer"`, and Antigravity receives `"decision": "allow"`. Antigravity `PostToolUse` returns `{}` and continues recording run state.
+- **`close --status COMPLETED` & Human-Only `unhalt` (`core/ledger.py`, `core/orchctl.py`)**: `close_run(status="COMPLETED")` now enforces `ALLOWED_TRANSITIONS` (`REVIEWING -> COMPLETED`) and rejects `PLANNING` or `HALTED` runs. Recovering from `HALTED` requires human execution of `orchctl.py unhalt --run-id <id> --confirm <id>` in a user terminal (blocked for agents by `core/guard.py`).
+- **Core-Owned `.orch/` Protection**: Direct writes to `.orch/` core files (`state.json`, `events.jsonl`, `evidence.jsonl`, `baselines/`, `active_run.json`) are blocked in all phases; agent-writable artifacts belong under `.orch/runs/<run-id>/artifacts/`.
+
+### Security / Fixed
+- **Segmented `orchctl` Exemption (`core/shellparse.py`, `core/guard.py`)**: Replaced regex prefix matching with quote-aware segment splitting so chained/redirected commands (e.g. `orchctl.py status; rm -rf src`) are blocked in read-only phases.
+- **Worktree Guard & Lock Resolution (`core/ledger.py`, `core/worktree.py`, `core/guard.py`)**: `find_workspace_orch_root()` resolves linked worktrees via `git rev-parse --git-common-dir`, worker IDs are inferred from registered worktree paths, `init` creates `.orch/.gitignore`, and `parallel-lock.json` is stored under `run_dir`.
+- **Non-Terminating `HALTED` Prompts**: `PreInvocation` / `UserPromptSubmit` while `HALTED` injects read-only diagnostic guidance instead of terminating user prompts.
 
 ## [0.2.4] - 2026-12-03
 

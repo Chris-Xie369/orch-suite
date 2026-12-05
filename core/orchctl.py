@@ -1,4 +1,4 @@
-"""Deterministic CLI controller for orch-suite runs, ledger, evidence, and hooks."""
+"""Deterministic CLI controller for OrchLedger runs, ledger, evidence, and hooks."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from core import board, config, evidence, guard, ledger, router, teamwork, worktree  # noqa: E402
+from core import build_info, board, config, guard, ledger, router, teamwork, worktree  # noqa: E402
 
 
 def _build_role_overrides(
@@ -49,14 +49,16 @@ def _require_ledger(workspace: str, run_id: Optional[str] = None) -> ledger.RunL
         return ledger.RunLedger(Path(workspace), run_id)
     active = ledger.load_active_run(workspace)
     if active is None:
-        raise ledger.RunNotFoundError("No active orch-suite run in workspace: {0}".format(workspace))
+        raise ledger.RunNotFoundError("No active OrchLedger run in workspace: {0}".format(workspace))
     return active
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="orchctl", description="orch-suite deterministic CLI")
+    parser = argparse.ArgumentParser(prog="orchctl", description="OrchLedger CLI")
     parser.add_argument("--workspace", default=".", help="Workspace root directory")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("version", help="Identify the installed controller and build")
 
     p_init = sub.add_parser("init", help="Initialize a new active run with mode mutex lock")
     p_init.add_argument("--mode", required=True, choices=list(ledger.VALID_MODES))
@@ -92,6 +94,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_scope.add_argument("--allow-write", action="append", default=None, dest="allowed_write_paths")
     p_scope.add_argument("--constraint", action="append", default=None, dest="negative_constraints")
 
+    p_delegate = sub.add_parser("delegate", help="Register a child agent session for the active run")
+    p_delegate.add_argument("--host", required=True, choices=guard.SUPPORTED_HOSTS)
+    p_delegate.add_argument("--session", required=True)
+
     p_phase = sub.add_parser("phase", help="Transition active run phase")
     p_phase.add_argument("--to", required=True, choices=list(ledger.VALID_PHASES))
     p_phase.add_argument("--reason", default="")
@@ -111,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_ver = sub.add_parser("verify", help="Run verification command, capture evidence, and audit tests")
     p_ver.add_argument("--run-id", default=None)
+    p_ver.add_argument("--adhoc", action="store_true", help="Record diagnostics without satisfying a plan check")
     p_ver.add_argument("--timeout", type=int, default=120)
     p_ver.add_argument("verify_cmd", nargs=argparse.REMAINDER)
 
@@ -122,6 +129,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_close.add_argument("--reason", default="")
     p_close.add_argument("--keep-active", action="store_true")
     p_close.add_argument("--run-id", default=None)
+
+    p_unhalt = sub.add_parser(
+        "unhalt", help="Human-only recovery of a HALTED run back to PLANNING"
+    )
+    p_unhalt.add_argument("--run-id", required=True)
+    p_unhalt.add_argument("--confirm", required=True, help="Repeat run-id to confirm unhalt")
+    p_unhalt.add_argument("--note", default="")
 
     p_guard = sub.add_parser("guard", help="Run hook guard wire adapter")
     p_guard.add_argument("--host", required=True, choices=list(guard.SUPPORTED_HOSTS))
@@ -165,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_wt.add_argument(
         "--action",
         required=True,
-        choices=["analyze", "lock", "create", "list", "remove"],
+        choices=["analyze", "lock", "create", "list", "remove", "merge"],
     )
     p_wt.add_argument("--files", nargs="*", default=[])
     p_wt.add_argument("--fan-in", type=int, default=2)
@@ -179,11 +193,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_tw.add_argument(
         "--action",
         required=True,
-        choices=["lock-scope", "gate", "check-gates", "rotate"],
+        choices=["lock-scope", "gate", "check-gates", "rotate", "reopen-review"],
     )
     p_tw.add_argument("--run-id", default=None)
     p_tw.add_argument("--scope-json", default="{}")
     p_tw.add_argument("--allow-amend", action="store_true")
+    p_tw.add_argument("--confirm-run-id", default="")
     p_tw.add_argument("--milestone", default="M1")
     p_tw.add_argument("--gate", default="", choices=[""] + list(teamwork.FOUR_GATES))
     p_tw.add_argument("--passed", action="store_true")
@@ -206,6 +221,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ws = str(Path(args.workspace).resolve())
 
     try:
+        if args.command == "version":
+            _print_json(build_info())
+            return 0
+
         if args.command == "init":
             overrides = _build_role_overrides(
                 args.planner,
@@ -227,8 +246,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "executor": resolved_cfg["executor"],
                 },
             )
-            if args.locked_tests:
-                evidence.capture_baselines(Path(ws), run_ledger.run_dir, args.locked_tests)
             _print_json(run_ledger.load())
             return 0
 
@@ -275,7 +292,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.command == "status":
             run_ledger = _require_ledger(ws, args.run_id)
-            _print_json(run_ledger.get_diagnostic_report())
+            _print_json(dict(run_ledger.get_diagnostic_report(), build=build_info()))
             return 0
 
         if args.command == "scope":
@@ -286,9 +303,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 locked_tests=args.locked_tests,
                 negative_constraints=args.negative_constraints,
             )
-            if args.locked_tests:
-                evidence.capture_baselines(Path(ws), run_ledger.run_dir, args.locked_tests)
             _print_json(state)
+            return 0
+
+        if args.command == "delegate":
+            run_ledger = _require_ledger(ws)
+            _print_json(run_ledger.set_session("{}:{}".format(args.host, args.session), delegate=True))
             return 0
 
         if args.command == "phase":
@@ -320,38 +340,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not cmd_parts:
                 raise ledger.LedgerError("Missing verification command after 'verify --'.")
             run_ledger = _require_ledger(ws, args.run_id)
-            state = run_ledger.load()
-            audit = evidence.check_locked_tests(
-                Path(ws),
-                run_ledger.run_dir,
-                list(state.get("locked_tests") or []),
-                integrity_mode=state["integrity_mode"],
-            )
-            if not audit["ok"]:
-                updated = run_ledger.trigger_replan(
-                    "integrity_violation",
-                    "Verification blocked due to locked test tampering.",
-                    details={"violations": audit["violations"]},
-                )
-                _print_json({"ok": False, "audit": audit, "state": updated})
-                return 3
-
-            ev_record = evidence.run_and_record(
-                Path(ws), run_ledger.run_dir, cmd_parts, timeout=args.timeout
-            )
-            updated = run_ledger.update_verification(ev_record)
-            _print_json({"ok": ev_record["passed"], "evidence": ev_record, "audit": audit, "phase": updated["phase"]})
-            return 0 if ev_record["passed"] else 1
+            code, report = run_ledger.verify(cmd_parts, timeout=args.timeout, adhoc=args.adhoc)
+            _print_json(report)
+            return code
 
         if args.command == "audit-tests":
             run_ledger = _require_ledger(ws, args.run_id)
-            state = run_ledger.load()
-            audit = evidence.check_locked_tests(
-                Path(ws),
-                run_ledger.run_dir,
-                list(state.get("locked_tests") or []),
-                integrity_mode=state["integrity_mode"],
-            )
+            audit = run_ledger.audit_locked_tests()
             _print_json(audit)
             return 0 if audit["ok"] else 3
 
@@ -365,6 +360,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             state = run_ledger.close_run(
                 status=args.status, reason=args.reason, clear_active=clear_active
             )
+            _print_json(state)
+            return 0
+
+        if args.command == "unhalt":
+            run_ledger = ledger.RunLedger(Path(ws), args.run_id)
+            state = run_ledger.unhalt(confirm_run_id=args.confirm, note=args.note)
             _print_json(state)
             return 0
 
@@ -426,74 +427,54 @@ def main(argv: Optional[List[str]] = None) -> int:
                 )
             elif args.action == "lock":
                 assignments = json.loads(args.assignments_json)
-                _print_json(
-                    worktree.write_parallel_lock(
-                        ws_path, assignments, shared_base=args.shared_base
-                    )
-                )
+                active_run = ledger.load_active_run(ws)
+                if active_run:
+                    _print_json(active_run.set_worker_assignments(assignments, args.shared_base))
+                else:
+                    _print_json(worktree.write_parallel_lock(ws_path, assignments, shared_base=args.shared_base))
             elif args.action == "create":
-                _print_json(
-                    worktree.create_worktree(ws_path, args.worker, base_ref=args.base_ref)
+                active_run = ledger.load_active_run(ws)
+                res = worktree.create_worktree(
+                    active_run.workspace_root if active_run else ws_path, args.worker,
+                    base_ref=args.base_ref,
+                    branch_prefix="orch/" + active_run.run_id if active_run else "orch",
                 )
+                if active_run is not None:
+                    active_run.register_worktree(res["worker_id"], res["path"], res["base_commit"])
+                _print_json(res)
+            elif args.action == "merge":
+                _print_json(_require_ledger(ws).integrate_worker(args.worker))
             elif args.action == "list":
                 _print_json({"worktrees": worktree.list_worktrees(ws_path)})
             elif args.action == "remove":
-                _print_json(worktree.remove_worktree(ws_path, args.worker, force=args.force))
+                res = worktree.remove_worktree(ws_path, args.worker, force=args.force)
+                active_run = ledger.load_active_run(ws)
+                if active_run is not None:
+                    active_run.unregister_worktree(res["worker_id"])
+                _print_json(res)
             return 0
 
         if args.command == "teamwork":
             run_ledger = _require_ledger(ws, args.run_id)
-            state = run_ledger.load()
             if args.action == "lock-scope":
-                spec = json.loads(args.scope_json)
-                _print_json(
-                    teamwork.lock_scope(
-                        run_ledger.run_dir, spec, allow_amend=args.allow_amend
-                    )
-                )
+                _print_json(run_ledger.lock_milestones(json.loads(args.scope_json), args.allow_amend, args.confirm_run_id))
             elif args.action == "gate":
                 if args.passed == args.failed:
                     raise teamwork.TeamworkError("Specify exactly one of --passed or --failed.")
                 if not args.gate:
                     raise teamwork.TeamworkError("Specify --gate for gate verdict.")
-                _print_json(
-                    teamwork.record_gate_verdict(
-                        run_ledger.run_dir,
-                        milestone_id=args.milestone,
-                        gate=args.gate,
-                        passed=bool(args.passed),
-                        reviewer=args.reviewer,
-                        evidence_ref=args.evidence_ref,
-                        notes=args.notes,
-                    )
-                )
+                _print_json(run_ledger.record_milestone_gate(
+                    args.milestone, args.gate, bool(args.passed), args.reviewer, args.evidence_ref, args.notes
+                ))
             elif args.action == "check-gates":
-                _print_json(teamwork.check_milestone_gates(run_ledger.run_dir, args.milestone))
+                _print_json(run_ledger.check_milestone(args.milestone))
+            elif args.action == "reopen-review":
+                _print_json(run_ledger.reopen_milestone_review(args.milestone))
             elif args.action == "rotate":
-                ev_refs: List[Dict[str, Any]] = []
-                latest_ev = state.get("latest_verification")
-                if isinstance(latest_ev, dict) and latest_ev.get("command"):
-                    ev_refs.append(
-                        {
-                            "command": str(latest_ev["command"]),
-                            "exit_code": int(latest_ev["exit_code"]),
-                            "stdout_sha256": str(latest_ev.get("stdout_sha256") or ""),
-                        }
-                    )
-                _print_json(
-                    teamwork.rotate_milestone(
-                        run_ledger.run_dir,
-                        run_id=state["run_id"],
-                        milestone_id=args.milestone,
-                        summary=args.summary,
-                        completed_steps=args.completed_steps or [args.milestone],
-                        remaining_steps=args.remaining_steps,
-                        modified_files=args.modified_files,
-                        evidence_refs=ev_refs,
-                        negative_constraints=list(state.get("negative_constraints") or []),
-                        next_milestone=args.next_milestone,
-                    )
-                )
+                _print_json(run_ledger.rotate_milestone(
+                    args.milestone, args.summary, args.completed_steps or [args.milestone],
+                    args.remaining_steps, args.modified_files, args.next_milestone,
+                ))
             return 0
 
     except (

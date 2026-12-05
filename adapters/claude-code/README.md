@@ -1,6 +1,6 @@
-# Claude Code Adapter (`orch-suite`)
+# Claude Code Adapter (OrchLedger)
 
-This directory adapts `orch-suite` for Claude Code plugins without duplicating the shared core or skill definitions.
+This directory adapts OrchLedger for Claude Code plugins without duplicating the shared core or skill definitions.
 
 ## Contents
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import stage_plan
 from core import ledger
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -24,6 +25,10 @@ def test_mode_mutex_lock_blocks_concurrent_modes(tmp_path: Path) -> None:
     with pytest.raises(ledger.ModeConflictError):
         run1.assert_mode("orch-swarm")
 
+    stage_plan(run1)
+    run1.transition_phase("EXECUTING", reason="approved")
+    run1.transition_phase("REVIEWING", reason="ready")
+    assert run1.verify([sys.executable, "-c", "print('verified')"], timeout=10)[0] == 0
     run1.close_run(status="COMPLETED", reason="done")
     run2 = ledger.init_run(str(tmp_path), "orch-boost", run_id="run-2")
     assert run2.load()["active_mode"] == "orch-boost"
@@ -31,6 +36,7 @@ def test_mode_mutex_lock_blocks_concurrent_modes(tmp_path: Path) -> None:
 
 def test_five_replan_triggers_and_hard_circuit_breaker(tmp_path: Path) -> None:
     run = ledger.init_run(str(tmp_path), "orch-loop", run_id="run-triggers")
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="plan approved")
 
     # Trigger 1: scope_drift
@@ -40,6 +46,7 @@ def test_five_replan_triggers_and_hard_circuit_breaker(tmp_path: Path) -> None:
     assert state1["circuit_breaker"]["tripped"] is False
 
     run.transition_phase("PLANNING", reason="replan")
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="re-approved")
 
     # Trigger 2: decision_ambiguity
@@ -49,6 +56,7 @@ def test_five_replan_triggers_and_hard_circuit_breaker(tmp_path: Path) -> None:
     assert state2["circuit_breaker"]["tripped"] is False
 
     run.transition_phase("PLANNING", reason="replan 2")
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="re-approved 2")
 
     # Trigger 3: integrity_violation -> hits max_escalations (3) -> HALTED
@@ -68,6 +76,7 @@ def test_five_replan_triggers_and_hard_circuit_breaker(tmp_path: Path) -> None:
 
 def test_consecutive_failures_auto_replan_and_reset(tmp_path: Path) -> None:
     run = ledger.init_run(str(tmp_path), "orch-loop", run_id="run-fail")
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="start")
 
     s1 = run.record_tool_result(False, command="pytest", error="AssertionError")
@@ -95,6 +104,7 @@ def test_budget_or_stall_auto_replan(tmp_path: Path) -> None:
         run_id="run-budget",
         limits={"max_steps_per_execution": 3},
     )
+    stage_plan(run)
     run.transition_phase("EXECUTING", reason="start")
     run.record_step("edit_file", "step 1")
     s2 = run.record_step("edit_file", "step 2")
@@ -145,6 +155,7 @@ def test_orchctl_cli_lifecycle(tmp_path: Path) -> None:
     assert res_init.returncode == 0
     assert json.loads(res_init.stdout)["phase"] == "PLANNING"
 
+    stage_plan(ledger.load_active_run(str(tmp_path)))
     res_phase = run_cli("phase", "--to", "EXECUTING", "--reason", "approved")
     assert res_phase.returncode == 0
     assert json.loads(res_phase.stdout)["phase"] == "EXECUTING"

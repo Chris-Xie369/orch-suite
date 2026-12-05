@@ -21,6 +21,10 @@ unreliable. It pairs a **dual-track approach** (`DeepInvestigator` or
 `DeepCoder`) with mandatory adversarial challenge rounds capped at
 `max_challenge_rounds = 3`.
 
+Resolve `ORCHCTL` to the absolute path of the installed `core/orchctl.py`
+using the [orchestrator setup](../orchestrator/SKILL.md). Substitute that path
+in tool calls that start a fresh shell.
+
 ## Track Selection
 
 1. **`DeepInvestigator`** — Flaky tests, race conditions, deadlocks, memory
@@ -40,7 +44,7 @@ Initialize the ledger in `orch-boost` mode (enforces mutex against other modes)
 and snapshot `locked_tests` baselines:
 
 ```bash
-python3 core/orchctl.py init \
+python3 "$ORCHCTL" init \
   --mode orch-boost \
   --integrity development \
   --lock-test tests/unit/test_target.py \
@@ -49,9 +53,10 @@ python3 core/orchctl.py init \
 
 - Document the reproduction command or invariant contract in a plan matching
   `schemas/plan.schema.json`.
-- Transition to `EXECUTING` only after the baseline hypothesis/design is clear:
+- Transition to `EXECUTING` only after the baseline hypothesis or design is clear and the plan has been registered:
   ```bash
-  python3 core/orchctl.py phase --to EXECUTING --reason "Boost baseline locked"
+  python3 "$ORCHCTL" scope --plan-path ".orch/runs/<run-id>/artifacts/plan.json"
+python3 "$ORCHCTL" phase --to EXECUTING --reason "Boost baseline locked"
   ```
 
 ### Stage 2: Implementation & Adversarial Challenge Loop (`EXECUTING`)
@@ -64,7 +69,7 @@ Whenever an adversarial check uncovers a defect, missing edge case, or broken
 invariant:
 
 ```bash
-python3 core/orchctl.py challenge \
+python3 "$ORCHCTL" challenge \
   --reason "Round 1: race window remains when queue closes mid-flush"
 ```
 
@@ -80,15 +85,15 @@ python3 core/orchctl.py challenge \
 
 1. Move to read-only review:
    ```bash
-   python3 core/orchctl.py phase --to REVIEWING --reason "Candidate passed red-team round"
+   python3 "$ORCHCTL" phase --to REVIEWING --reason "Candidate passed red-team round"
    ```
 2. Spot-check at least one adversarial boundary test or negative path directly
    with real execution:
    ```bash
-   python3 core/orchctl.py verify -- pytest tests/ -v
+   python3 "$ORCHCTL" verify -- pytest tests/ -v
    ```
 3. Confirm `audit-tests` passes with zero AST/diff tampering violations.
 4. Close the run:
    ```bash
-   python3 core/orchctl.py close --status COMPLETED --reason "Adversarial checks and verification passed"
+   python3 "$ORCHCTL" close --status COMPLETED --reason "Adversarial checks and verification passed"
    ```

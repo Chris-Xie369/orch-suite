@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
@@ -277,7 +278,7 @@ def check_python_stdlib_and_compat(errors: List[str], notes: List[str]) -> None:
         checked += 1
         source = py_file.read_text(encoding="utf-8")
         try:
-            tree = ast.parse(source, filename=str(py_file))
+            tree = ast.parse(source, filename=str(py_file), feature_version=(3, 9))
         except SyntaxError as exc:
             errors.append("{0}: syntax error: {1}".format(py_file.relative_to(REPO_ROOT), exc))
             continue
@@ -306,7 +307,7 @@ def check_python_stdlib_and_compat(errors: List[str], notes: List[str]) -> None:
                                 py_file.relative_to(REPO_ROOT), node.module
                             )
                         )
-    notes.append("AST stdlib & Python 3.8+ compatibility check passed on {0} files.".format(checked))
+    notes.append("AST stdlib & Python 3.9+ compatibility check passed on {0} files.".format(checked))
 
 
 def check_claude_agents(errors: List[str], notes: List[str]) -> None:
@@ -370,53 +371,54 @@ def check_antigravity_hooks_live(errors: List[str], notes: List[str]) -> None:
         errors.append("hooks.json must be a non-empty JSON object.")
         return
 
-    sample_payloads = {
-        "PreToolUse": json.dumps(
-            {"toolCall": {"id": "probe-1", "name": "read_file", "args": {"Path": "plugin.json"}}, "cwd": str(REPO_ROOT)}
-        ),
-        "PostToolUse": json.dumps(
-            {"toolCall": {"id": "probe-1", "name": "read_file", "args": {"Path": "plugin.json"}}, "cwd": str(REPO_ROOT)}
-        ),
-        "PreInvocation": json.dumps(
-            {"invocationNum": 1, "lastUserInput": "probe", "cwd": str(REPO_ROOT)}
-        ),
-        "Stop": json.dumps(
-            {"executionNum": 1, "terminationReason": "NO_TOOL_CALL", "cwd": str(REPO_ROOT)}
-        ),
-    }
+    with tempfile.TemporaryDirectory() as idle_dir:
+        sample_payloads = {
+            "PreToolUse": json.dumps(
+                {"toolCall": {"id": "probe-1", "name": "read_file", "args": {"Path": "plugin.json"}}, "cwd": idle_dir}
+            ),
+            "PostToolUse": json.dumps(
+                {"toolCall": {"id": "probe-1", "name": "read_file", "args": {"Path": "plugin.json"}}, "cwd": idle_dir}
+            ),
+            "PreInvocation": json.dumps(
+                {"invocationNum": 1, "lastUserInput": "probe", "cwd": idle_dir}
+            ),
+            "Stop": json.dumps(
+                {"executionNum": 1, "terminationReason": "NO_TOOL_CALL", "cwd": idle_dir}
+            ),
+        }
 
-    for event, payload in sample_payloads.items():
-        proc = subprocess.run(
-            [sys.executable, "core/guard.py", "--host", "antigravity", "--event", event],
-            cwd=str(REPO_ROOT),
-            input=payload,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=10,
-        )
-        if proc.returncode != 0:
-            errors.append(
-                "Antigravity live hook probe failed for {0} (exit {1}): {2}".format(
-                    event, proc.returncode, proc.stderr
-                )
+        for event, payload in sample_payloads.items():
+            proc = subprocess.run(
+                [sys.executable, "core/guard.py", "--host", "antigravity", "--event", event],
+                cwd=str(REPO_ROOT),
+                input=payload,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=10,
             )
-            continue
-        try:
-            parsed = json.loads(proc.stdout)
-        except Exception as exc:
-            errors.append("Antigravity hook {0} produced invalid JSON: {1}".format(event, exc))
-            continue
-        if not isinstance(parsed, dict) or parsed == {}:
-            errors.append("Antigravity hook {0} returned empty object {{}} on allow!".format(event))
-        elif parsed.get("decision") != "allow":
-            errors.append(
-                "Antigravity hook {0} did not return explicit allow decision on idle workspace: {1}".format(
-                    event, parsed
+            if proc.returncode != 0:
+                errors.append(
+                    "Antigravity live hook probe failed for {0} (exit {1}): {2}".format(
+                        event, proc.returncode, proc.stderr
+                    )
                 )
-            )
+                continue
+            try:
+                parsed = json.loads(proc.stdout)
+            except Exception as exc:
+                errors.append("Antigravity hook {0} produced invalid JSON: {1}".format(event, exc))
+                continue
+            expected = {
+                "PreToolUse": {"decision": "allow"},
+                "PostToolUse": {},
+                "PreInvocation": {},
+                "Stop": {"decision": "allow"},
+            }
+            if parsed != expected[event]:
+                errors.append("Unexpected Antigravity {0} response on idle workspace: {1}".format(event, parsed))
 
-    notes.append("Antigravity live hook probes passed for all 4 events (non-empty allow JSON).")
+    notes.append("Antigravity subprocess hook protocol probes ran for all 4 events.")
 
 
 def main() -> int:

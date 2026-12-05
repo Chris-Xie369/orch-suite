@@ -1,6 +1,6 @@
-# Hermes-Agent Adapter (`orch-suite`)
+# Hermes-Agent Adapter (OrchLedger)
 
-This directory adapts `orch-suite` for Hermes-Agent with fail-closed lifecycle hooks and stdio MCP bridge support.
+This directory adapts OrchLedger for Hermes-Agent with fail-closed lifecycle hooks and stdio MCP bridge support.
 
 ## Files
 

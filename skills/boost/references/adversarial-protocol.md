@@ -28,11 +28,11 @@ before moving from `EXECUTING` to `REVIEWING`.
 Record every failed adversarial probe or design flaw:
 
 ```bash
-python3 core/orchctl.py challenge --reason "Round <N>: <concrete failure or edge case>"
+python3 "$ORCHCTL" challenge --reason "Round <N>: <concrete failure or edge case>"
 ```
 
 When `counters.challenge_rounds == 3` (`max_challenge_rounds`):
 - `core/ledger.py` sets `phase = "HALTED"` and `circuit_breaker.tripped = true`.
 - `core/guard.py` blocks further workspace mutations across all four host protocols.
-- Run `python3 core/orchctl.py status` and report the unresolved flaw plus all
+- Run `python3 "$ORCHCTL" status` and report the unresolved flaw plus all
   challenge rounds to the user for human decision.

@@ -1,5 +1,26 @@
-"""Shared deterministic core for orch-suite."""
+"""Shared deterministic core for OrchLedger."""
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+import hashlib
+from pathlib import Path
+from typing import Dict
+
+__display_name__ = "OrchLedger"
+__version__ = "0.2.4"
+
+
+def build_info(root: Path = Path(__file__).resolve().parent.parent) -> Dict[str, str]:
+    """Identify installed contents independently of their absolute directory."""
+    root = root.resolve()
+    patterns = (
+        "core/*.py", "schemas/*.json", "skills/**/*.md", "rules/*.md",
+        "plugin.json", "hooks.json", "hooks/hooks.json", ".claude-plugin/plugin.json",
+        "plugins/*.js", "opencode.json", "config.json", "config.toml",
+    )
+    files = sorted({file for pattern in patterns for file in root.glob(pattern) if file.is_file()})
+    digest = hashlib.sha256()
+    for file in files:
+        digest.update(file.relative_to(root).as_posix().encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return {"name": __display_name__, "version": __version__, "build_id": digest.hexdigest(), "install_path": str(root)}

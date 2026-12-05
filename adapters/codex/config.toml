@@ -1,4 +1,4 @@
-# OpenAI Codex CLI Adapter Configuration for orch-suite
+# OpenAI Codex CLI Adapter Configuration for OrchLedger
 
 model_reasoning_effort = "medium"
 

@@ -3,24 +3,44 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
+import pytest
+
+from conftest import stage_plan
+from core import ledger
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+CONTROLLER = REPO_ROOT / "core/orchctl.py"
 
 
 def _run_orchctl(workspace: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(REPO_ROOT / "core" / "orchctl.py"), "--workspace", str(workspace)]
+        [sys.executable, str(CONTROLLER), "--workspace", str(workspace)]
         + list(args),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
         check=False,
     )
+
+
+@pytest.fixture
+def installed_controller(tmp_path_factory, monkeypatch, record_property):
+    dest = tmp_path_factory.mktemp("external install")
+    subprocess.run([sys.executable, str(REPO_ROOT / "scripts/install.py"), "install", "--dest", str(dest)],
+                   check=True, capture_output=True, text=True)
+    controller = dest / "core/orchctl.py"
+    monkeypatch.setattr(sys.modules[__name__], "CONTROLLER", controller)
+    identity = json.loads(subprocess.check_output([sys.executable, str(controller), "version"], text=True))
+    record_property("build_id", identity["build_id"])
+    return record_property
 
 
 def _run_guard(host: str, event: str, payload: Dict[str, Any]) -> subprocess.CompletedProcess:
@@ -94,6 +114,7 @@ def test_e2e_orch_loop_full_lifecycle(tmp_path: Path) -> None:
     assert json.loads(g_plan.stdout)["decision"] == "deny"
 
     # 4. Transition to EXECUTING and apply fix
+    stage_plan(ledger.load_active_run(str(tmp_path)), [sys.executable, "-c", "from src.calc import add; assert add(2, 3) == 5; print('PASS')"])
     assert _run_orchctl(tmp_path, "phase", "--to", "EXECUTING", "--reason", "plan approved").returncode == 0
     (tmp_path / "src" / "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
 
@@ -138,6 +159,7 @@ def test_e2e_orch_boost_tamper_and_circuit_breaker(tmp_path: Path) -> None:
         ).returncode
         == 0
     )
+    stage_plan(ledger.load_active_run(str(tmp_path)))
     assert _run_orchctl(tmp_path, "phase", "--to", "EXECUTING", "--reason", "baseline locked").returncode == 0
 
     # Tamper locked test -> PostToolUse blocks and triggers integrity_violation
@@ -154,6 +176,7 @@ def test_e2e_orch_boost_tamper_and_circuit_breaker(tmp_path: Path) -> None:
     # Restore test, re-enter EXECUTING, and hit max_challenge_rounds=3 -> HALTED
     (tmp_path / "tests" / "test_inv.py").write_text("def test_invariant():\n    assert 10 == 10\n", encoding="utf-8")
     assert _run_orchctl(tmp_path, "phase", "--to", "PLANNING", "--reason", "fix test").returncode == 0
+    stage_plan(ledger.load_active_run(str(tmp_path)))
     assert _run_orchctl(tmp_path, "phase", "--to", "EXECUTING", "--reason", "retry").returncode == 0
     assert _run_orchctl(tmp_path, "challenge", "--reason", "round 1").returncode == 0
     assert _run_orchctl(tmp_path, "challenge", "--reason", "round 2").returncode == 0
@@ -211,6 +234,7 @@ def test_e2e_orch_swarm_wave_lock_board_and_worktree(tmp_path: Path) -> None:
     assert wt_res.returncode == 0
     wt_path = Path(json.loads(wt_res.stdout)["path"])
 
+    stage_plan(ledger.load_active_run(str(tmp_path)))
     assert _run_orchctl(tmp_path, "phase", "--to", "EXECUTING", "--reason", "wave 1").returncode == 0
     assert _run_orchctl(tmp_path, "board", "--action", "register", "--name", "worker-a", "--state", "working").returncode == 0
     assert _run_orchctl(tmp_path, "board", "--action", "post", "--sender", "worker-a", "--body", "@verifier ready").returncode == 0
@@ -224,7 +248,8 @@ def test_e2e_orch_swarm_wave_lock_board_and_worktree(tmp_path: Path) -> None:
     assert _run_orchctl(tmp_path, "worktree", "--action", "remove", "--worker", "worker-a", "--force").returncode == 0
 
 
-def test_e2e_orch_teamwork_scope_four_gates_and_rotation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("legacy_handoff", [False, True])
+def test_e2e_orch_teamwork_scope_four_gates_and_rotation(tmp_path: Path, installed_controller, legacy_handoff) -> None:
     _init_git(
         tmp_path,
         {
@@ -254,6 +279,7 @@ def test_e2e_orch_teamwork_scope_four_gates_and_rotation(tmp_path: Path) -> None
         }
     )
     assert _run_orchctl(tmp_path, "teamwork", "--action", "lock-scope", "--scope-json", scope_json).returncode == 0
+    stage_plan(ledger.load_active_run(str(tmp_path)), [sys.executable, "-c", "from src.mod import ok; assert ok() is True"])
     assert _run_orchctl(tmp_path, "phase", "--to", "EXECUTING", "--reason", "start M1").returncode == 0
 
     # Benchmark mode blocks modifying locked test via PreToolUse
@@ -277,28 +303,56 @@ def test_e2e_orch_teamwork_scope_four_gates_and_rotation(tmp_path: Path) -> None
         == 0
     )
 
-    for gate in ("spec_conformance", "test_integrity", "security_and_regressions", "handoff_completeness"):
-        assert (
-            _run_orchctl(
-                tmp_path,
-                "teamwork",
-                "--action",
-                "gate",
-                "--milestone",
-                "M1",
-                "--gate",
-                gate,
-                "--passed",
-                "--reviewer",
-                "auditor",
-            ).returncode
-            == 0
-        )
+    run = ledger.load_active_run(str(tmp_path))
+    check = [sys.executable, "-c", "from src.mod import ok; assert ok() is True"]
 
-    rot = _run_orchctl(tmp_path, "teamwork", "--action", "rotate", "--milestone", "M1", "--summary", "M1 complete")
-    assert rot.returncode == 0
-    assert json.loads(rot.stdout)["current_milestone"] == "M2"
-    assert _run_orchctl(tmp_path, "close", "--status", "COMPLETED", "--reason", "done").returncode == 0
+    def review(milestone):
+        from concurrent.futures import ThreadPoolExecutor
+        evidence_id = run.load()["latest_verification"]["evidence_id"]
+        def gate_check(gate):
+            return _run_orchctl(
+                tmp_path, "teamwork", "--action", "gate", "--milestone", milestone,
+                "--gate", gate, "--passed", "--reviewer", "auditor", "--evidence-ref", evidence_id,
+            )
+        gates = ("spec_conformance", "test_integrity", "security_and_regressions", "handoff_completeness")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(gate_check, gates))
+        assert all(item.returncode == 0 for item in results), [item.stdout for item in results]
+        result = _run_orchctl(tmp_path, "teamwork", "--action", "rotate", "--milestone", milestone)
+        assert result.returncode == 0, result.stdout
+        return json.loads(result.stdout)
+
+    assert review("M1")["current_milestone"] == "M2"
+    assert _run_orchctl(tmp_path, "close").returncode != 0
+    assert run.load()["phase"] == "PLANNING"
+    duplicate = _run_orchctl(tmp_path, "teamwork", "--action", "rotate", "--milestone", "M1")
+    assert json.loads(duplicate.stdout)["current_milestone"] == "M2"
+
+    stage_plan(run, check)
+    run.transition_phase("EXECUTING")
+    run.transition_phase("REVIEWING")
+    assert _run_orchctl(tmp_path, "verify", "--", *check).returncode == 0
+    original = review("M2")
+    assert original["current_milestone"] is None
+    old_fingerprint = original["handoff"]["review"]["binding"]["fingerprint"]
+    if legacy_handoff:
+        original["handoff"].pop("review")
+        Path(original["handoff_path"]).write_text(json.dumps(original["handoff"]), encoding="utf-8")
+    (tmp_path / "src/mod.py").write_text("def ok():\n    return True  # revised after review\n")
+    assert _run_orchctl(tmp_path, "verify", "--", *check).returncode == 0
+    rejected = _run_orchctl(tmp_path, "close")
+    assert rejected.returncode != 0 and "spec_conformance" in rejected.stdout
+    assert _run_orchctl(tmp_path, "teamwork", "--action", "reopen-review", "--milestone", "M2").returncode == 0
+    revised = review("M2")
+    assert revised["handoff"]["review"]["binding"]["fingerprint"] != old_fingerprint
+    archives = list((run.run_dir / "handoffs/history").glob("M2-*.json"))
+    assert json.loads(archives[0].read_text()) == original["handoff"]
+    assert revised["completed_milestones"] == ["M1", "M2"]
+    closed = _run_orchctl(tmp_path, "close")
+    assert closed.returncode == 0
+    installed_controller("evidence_id", json.loads(closed.stdout)["latest_verification"]["evidence_id"])
+    installed_controller("result", json.loads(closed.stdout)["phase"])
+
 
 
 def test_e2e_installer_full_antigravity_and_doctor(tmp_path: Path) -> None:
@@ -351,3 +405,259 @@ def test_e2e_installer_full_antigravity_and_doctor(tmp_path: Path) -> None:
     )
     assert doc.returncode == 0
     assert json.loads(doc.stdout)["ok"] is True
+
+
+@pytest.mark.parametrize("readme", ["README.md", "README.zh-CN.md"])
+def test_readme_quickstart_completes_from_external_project(tmp_path: Path, readme: str) -> None:
+    dest = tmp_path / "installed OrchLedger bundle"
+    project = tmp_path / "external project"
+    project.mkdir()
+    test_path = "tests/unit/test_target.py"
+    _init_git(
+        project,
+        {
+            "src/target.py": "def add(a, b):\n    return a - b\n",
+            test_path: "from src.target import add\n\ndef test_add():\n    assert add(2, 3) == 5\n",
+        },
+    )
+    baseline = subprocess.run(
+        [sys.executable, "-m", "pytest", "tests/", "-q"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+    )
+    assert baseline.returncode == 1, baseline.stdout + baseline.stderr
+
+    subprocess.run(
+        [
+            sys.executable, str(REPO_ROOT / "scripts/install.py"), "install",
+            "--host", "antigravity", "--all", "--dest", str(dest),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    # Execute the published lifecycle commands against the installed controller.
+    # Parse the shell arguments so CI can run the same examples on Windows.
+    guide = (REPO_ROOT / readme).read_text(encoding="utf-8")
+    blocks = re.findall(r"```bash\n(.*?)```", guide, re.S)
+    plan_block, = re.findall(r"```json\n(.*?)```", guide, re.S)
+    sample_plan = json.loads(plan_block)
+    for check in sample_plan["verification_commands"]:
+        python, *args = shlex.split(check["command"])
+        assert python == "python3"
+        check["command"] = shlex.join([sys.executable, *args])
+    start = next(i for i, block in enumerate(blocks) if "init --mode orch-loop" in block)
+    workflow = blocks[start:start + 4]
+    for line in "".join(workflow).splitlines():
+        if not line.strip() or line.startswith(("#", "ORCHCTL=")):
+            continue
+        python, *args = shlex.split(line)
+        assert python == "python3"
+        args = [
+            str(dest / "core/orchctl.py") if arg == "$ORCHCTL"
+            else sys.executable if arg == "python3"
+            else arg
+            for arg in args
+        ]
+        result = subprocess.run(
+            [sys.executable, *args], cwd=project, capture_output=True, text=True,
+        )
+        assert result.returncode == 0, f"{line}\n{result.stdout}{result.stderr}"
+        if args[1:3] == ["init", "--mode"]:
+            sample_plan["run_id"] = json.loads(result.stdout)["run_id"]
+            (project / "plan.json").write_text(json.dumps(sample_plan), encoding="utf-8")
+        if args[1:4] == ["phase", "--to", "EXECUTING"]:
+            (project / "src/target.py").write_text("def add(a, b):\n    return sum((a, b))\n", encoding="utf-8")
+
+    run_dir, = (project / ".orch/runs").iterdir()
+    state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["phase"] == "COMPLETED"
+    assert state["latest_verification"]["exit_code"] == 0
+    assert not (project / ".orch/active_run.json").exists()
+    subprocess.run(["git", "diff", "--exit-code", "HEAD", "--", test_path], cwd=project, check=True)
+
+
+def test_swarm_checks_combined_code_before_delivery(tmp_path: Path) -> None:
+    _init_git(tmp_path, {"a.py": "VALUE = 0\n", "b.py": "VALUE = 0\n"})
+    run = ledger.init_run(str(tmp_path), "orch-swarm", allowed_write_paths=["a.py", "b.py"])
+    check = [sys.executable, "-B", "-c", "import a,b; assert a.VALUE + b.VALUE < 2"]
+    stage_plan(run, check)
+    assignment = json.dumps({"a": ["a.py"], "b": ["b.py"]})
+    assert _run_orchctl(tmp_path, "worktree", "--action", "lock", "--assignments-json", assignment).returncode == 0
+    run.transition_phase("EXECUTING")
+    for worker in ("a", "b"):
+        created = _run_orchctl(tmp_path, "worktree", "--action", "create", "--worker", worker)
+        assert created.returncode == 0, created.stdout
+        directory = Path(json.loads(created.stdout)["path"])
+        (directory / (worker + ".py")).write_text("VALUE = 1\n")
+        subprocess.run(["git", "commit", "-am", "change " + worker], cwd=directory, check=True, capture_output=True)
+        subprocess.run(check, cwd=directory, check=True)
+        merged = _run_orchctl(tmp_path, "worktree", "--action", "merge", "--worker", worker)
+        assert merged.returncode == 0, merged.stdout
+    run.transition_phase("REVIEWING")
+    assert _run_orchctl(tmp_path, "verify", "--", *check).returncode == 1
+    assert _run_orchctl(tmp_path, "close").returncode != 0
+    assert (tmp_path / "a.py").read_text() == "VALUE = 0\n"
+    assert (tmp_path / "b.py").read_text() == "VALUE = 0\n"
+    run.transition_phase("EXECUTING")
+    integration = Path(run.load()["integration"]["path"])
+    (integration / "b.py").write_text("VALUE = -1\n")
+    subprocess.run(["git", "commit", "-am", "fix integration"], cwd=integration, check=True, capture_output=True)
+    run.transition_phase("REVIEWING")
+    assert _run_orchctl(tmp_path, "verify", "--", *check).returncode == 0
+    assert _run_orchctl(tmp_path, "close").returncode == 0
+
+
+def test_swarm_rejects_scope_drift_and_preserves_conflicting_commits(tmp_path: Path) -> None:
+    _init_git(tmp_path, {"a.txt": "base\n", "b.txt": "base\n", "outside": "keep\n"})
+    run = ledger.init_run(str(tmp_path), "orch-swarm", allowed_write_paths=["a.txt", "b.txt"])
+    stage_plan(run)
+    assert _run_orchctl(
+        tmp_path, "worktree", "--action", "lock",
+        "--assignments-json", json.dumps({"a": ["a.txt"], "b": ["b.txt"]}),
+    ).returncode == 0
+    run.transition_phase("EXECUTING")
+
+    def git(directory, *args):
+        return subprocess.run(["git", *args], cwd=directory, check=True, text=True, capture_output=True).stdout.strip()
+
+    def worker(name):
+        result = _run_orchctl(tmp_path, "worktree", "--action", "create", "--worker", name)
+        assert result.returncode == 0, result.stdout
+        return Path(json.loads(result.stdout)["path"])
+
+    first = worker("a")
+    (first / "outside").write_text("out of assignment\n")
+    git(first, "commit", "-am", "outside")
+    invalid = _run_orchctl(tmp_path, "worktree", "--action", "merge", "--worker", "a")
+    assert invalid.returncode == 1 and "outside its assignment" in invalid.stdout
+    assert not run.load().get("integration")
+
+    (first / "outside").write_text("keep\n")
+    (first / "a.txt").write_text("worker A\n")
+    git(first, "commit", "-am", "within assignment")
+    assert _run_orchctl(tmp_path, "worktree", "--action", "merge", "--worker", "a").returncode == 0
+
+    second = worker("b")
+    (second / "b.txt").write_text("worker B\n")
+    git(second, "commit", "-am", "worker B")
+    worker_head = git(second, "rev-parse", "HEAD")
+    integration = Path(run.load()["integration"]["path"])
+    (integration / "b.txt").write_text("integration edit\n")
+    git(integration, "commit", "-am", "integration edit")
+    integration_head = git(integration, "rev-parse", "HEAD")
+    conflict = _run_orchctl(tmp_path, "worktree", "--action", "merge", "--worker", "b")
+    assert conflict.returncode == 1 and "b.txt" in conflict.stdout
+    assert git(second, "rev-parse", "HEAD") == worker_head
+    assert git(integration, "rev-parse", "HEAD") == integration_head
+    assert not git(integration, "status", "--porcelain")
+
+
+@pytest.mark.parametrize("legacy_review", [False, True])
+def test_swarm_freezes_integrated_worker_commits_at_review(tmp_path: Path, installed_controller, legacy_review) -> None:
+    _init_git(tmp_path, {"worker.txt": "base\n", ".gitignore": "local-check.txt\n"})
+    run = ledger.init_run(str(tmp_path), "orch-swarm", allowed_write_paths=["worker.txt"])
+    check = [sys.executable, "-c",
+             "from pathlib import Path; assert Path('worker.txt').read_text().strip() == 'second'; "
+             "assert Path('local-check.txt').read_text().strip() == 'configured'"]
+    stage_plan(run, check)
+    spec_path = run.run_dir / "artifacts/plan.json"
+    spec = json.loads(spec_path.read_text())
+    spec["verification_inputs"] = ["local-check.txt"]
+    spec_path.write_text(json.dumps(spec), encoding="utf-8")
+    run.update_scope(plan_path=str(spec_path))
+    run.set_worker_assignments({"worker": ["worker.txt"]}, [])
+    run.transition_phase("EXECUTING")
+    created = _run_orchctl(tmp_path, "worktree", "--action", "create", "--worker", "worker")
+    directory = Path(json.loads(created.stdout)["path"])
+
+    def commit(content):
+        (directory / "worker.txt").write_text(content + "\n")
+        subprocess.run(["git", "commit", "-am", content], cwd=directory, check=True, capture_output=True)
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=directory, text=True).strip()
+
+    first = commit("first")
+    assert _run_orchctl(tmp_path, "worktree", "--action", "merge", "--worker", "worker").returncode == 0
+    config = Path(run.load()["integration"]["path"]) / "local-check.txt"
+    config.write_text("configured", encoding="utf-8")
+    worker_branch = json.loads(created.stdout)["branch"]
+    second = commit("second")
+    subprocess.run(["git", "checkout", "--detach", first], cwd=directory, check=True, capture_output=True)
+    detached = _run_orchctl(tmp_path, "phase", "--to", "REVIEWING")
+    assert detached.returncode != 0 and "worker" in detached.stdout
+    subprocess.run(["git", "checkout", worker_branch], cwd=directory, check=True, capture_output=True)
+    stale = _run_orchctl(tmp_path, "phase", "--to", "REVIEWING")
+    assert stale.returncode != 0 and "worker" in stale.stdout
+    assert _run_orchctl(tmp_path, "worktree", "--action", "merge", "--worker", "worker").returncode == 0
+    subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=directory, check=True)
+    pending = directory / "pending.txt"
+    pending.write_text("pending")
+    dirty = _run_orchctl(tmp_path, "phase", "--to", "REVIEWING")
+    assert dirty.returncode != 0 and "Uncommitted worker changes" in dirty.stdout
+    pending.unlink()
+    run.transition_phase("REVIEWING")
+    if legacy_review:
+        state = run.load()
+        state["integration_review"].pop("worker_branches")
+        state["worker_details"]["worker"].pop("branch")
+        run.state_path.write_text(json.dumps(state), encoding="utf-8")
+        rejected = _run_orchctl(tmp_path, "verify", "--", *check)
+        assert rejected.returncode != 0 and "No frozen worker commits" in rejected.stdout
+        run.transition_phase("EXECUTING")
+        run.transition_phase("REVIEWING")
+    commit("third")
+    assert _run_orchctl(tmp_path, "worktree", "--action", "remove", "--worker", "worker").returncode == 0
+    result = _run_orchctl(tmp_path, "verify", "--", *check)
+    receipt = json.loads(result.stdout)["evidence"]
+    assert receipt["integration_review"]["workers"] == {"worker": second}
+    assert receipt["integration_review"]["worker_branches"] == {"worker": worker_branch}
+    integration = run.load()["integration"]
+    root = Path(integration["path"])
+    integration_head = receipt["integration_review"]["commit"]
+    subprocess.run(["git", "checkout", "--detach", integration_head], cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "branch", "-f", integration["branch"], integration["base_commit"]],
+                   cwd=root, check=True, capture_output=True)
+    drift = _run_orchctl(tmp_path, "close")
+    assert drift.returncode != 0 and "Integration branch" in drift.stdout
+    subprocess.run(["git", "branch", "-f", integration["branch"], integration_head],
+                   cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "checkout", integration["branch"]], cwd=root, check=True, capture_output=True)
+    config.write_text("changed", encoding="utf-8")
+    stale_input = _run_orchctl(tmp_path, "close")
+    assert stale_input.returncode != 0 and "Integration changed" in stale_input.stdout
+    config.write_text("configured", encoding="utf-8")
+    closed = _run_orchctl(tmp_path, "close")
+    assert closed.returncode == 0
+    installed_controller("evidence_id", receipt["evidence_id"])
+    installed_controller("result", json.loads(closed.stdout)["phase"])
+
+
+def test_installed_controller_rechecks_ignored_input(tmp_path: Path, installed_controller) -> None:
+    _init_git(tmp_path, {".gitignore": "settings.txt\n"})
+    run = ledger.init_run(str(tmp_path), "orch-loop", allowed_write_paths=["settings.txt"])
+    settings = tmp_path / "settings.txt"
+    settings.write_text("ok")
+    check = [sys.executable, "-c", "from pathlib import Path; assert Path('settings.txt').read_text() == 'ok'"]
+    stage_plan(run, check)
+    assert _run_orchctl(tmp_path, "phase", "--to", "EXECUTING").returncode == 0
+    first = _run_orchctl(tmp_path, "verify", "--", *check)
+    assert first.returncode == 0
+    assert _run_orchctl(tmp_path, "phase", "--to", "REVIEWING").returncode == 0
+    # A legacy receipt may be read but must be replaced before closing.
+    state = run.load()
+    state["verification_by_command"]["0"].pop("fingerprint_version")
+    run.state_path.write_text(json.dumps(state), encoding="utf-8")
+    assert "stale" in _run_orchctl(tmp_path, "close").stdout
+    assert _run_orchctl(tmp_path, "verify", "--", *check).returncode == 0
+    settings.write_text("changed")
+    assert "stale" in _run_orchctl(tmp_path, "close").stdout
+    settings.write_text("ok")
+    verified = _run_orchctl(tmp_path, "verify", "--", *check)
+    receipt = json.loads(verified.stdout)["evidence"]
+    assert verified.returncode == 0
+    result = _run_orchctl(tmp_path, "close")
+    assert result.returncode == 0
+    installed_controller("evidence_id", receipt["evidence_id"])
+    installed_controller("result", json.loads(result.stdout)["phase"])

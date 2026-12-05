@@ -1,13 +1,13 @@
 [English](README.md) | 简体中文
 
-# `orch-suite` — 跨平台多智能体编排技能套件
+# OrchLedger
 
-基于**零第三方依赖 Python 3.8+ 确定性内核**、符合 `agentskills.io` 开放规范的可移植技能集，以及面向 **Antigravity、Claude Code、OpenAI Codex CLI、OpenCode 与 Hermes-Agent** 的薄适配层所构建的厂商中立多智能体编排套件。
+跨宿主 Agent 交付账本。使用 Python 3.9+ 标准库记录计划、验证证据和审核结果，支持 Antigravity、Claude Code、Codex CLI、OpenCode 与 Hermes。完整包另含五个编排技能。
 
 ## 三层架构
 
 1. **可移植技能层（`skills/`）**：5 个可组合技能，严格遵循 `agentskills.io` 的 6 个可移植 YAML Frontmatter 字段（正文均控制在 500 行以内）。
-2. **确定性共享内核层（`core/`）**：100% 仅使用 Python 3.8+ 标准库（零第三方运行时依赖），负责运行互斥锁、状态账本计数、硬熔断、AST/Diff 测试防篡改、SQLite WAL 共享消息板、Git Worktree 波次隔离、四门禁审计与四端 Hook 线协议适配。
+2. **确定性共享内核层（`core/`）**：100% 仅使用 Python 3.9+ 标准库（零第三方运行时依赖），负责运行互斥锁、状态账本计数、硬熔断、AST/Diff 测试防篡改、SQLite WAL 共享消息板、Git Worktree 波次隔离、四门禁审计与四端 Hook 线协议适配。
 3. **平台适配层（`adapters/` 及根目录 `plugin.json`/`hooks.json`）**：针对 Antigravity、Claude Code、Codex CLI、OpenCode 与 Hermes-Agent 的轻量原生映射。
 
 ## 五大技能矩阵
@@ -24,22 +24,22 @@
 
 ### 安装部署
 
-**Agent 内官方一键安装（推荐）：**
-```text
-# 在 Claude Code 对话框内直接执行
-/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+在 Antigravity 中，优先使用官方内置的 Orchestrator、`/boost`、`/swarm` 和 `/teamwork`。需要记录跨宿主交付证据时，安装轻量账本。轻量包包含 CLI、计划格式和 hook。初始化项目任务后，hook 开始执行交付检查。
 
-# 或使用 Antigravity CLI 安装
-agy plugin install https://github.com/Chris-Xie369/orch-suite
+```bash
+python3 scripts/install.py install --host antigravity
+python3 scripts/install.py install --host antigravity --bundle full
 ```
 
-**使用 `scripts/install.py` 本地安装：**
-```bash
-# 预演安装（不写入磁盘）
-python3 scripts/install.py install --host claude-code --skills orchestrator,boost --dry-run
+第一条安装轻量包，第二条显式安装含五个技能的完整包。切换前请退出 Antigravity。原安装会移动到安装输出中的 `backup` 路径。回退时先退出 Antigravity，将当前安装目录移到插件目录之外，再把 `backup` 移回输出中的 `dest`。重启后加载该版本。运行账本保存在各项目的 `.orch/`。
 
-# 按宿主全量安装到目标目录
-python3 scripts/install.py install --host antigravity --all --dest /path/to/plugin-dir
+Claude Code 用户可通过项目市场安装 OrchLedger（插件 ID 为 `orch-suite`），也可用同一安装器。其他宿主使用对应的 `--host`。
+
+```text
+/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+```
+
+```bash
 python3 scripts/install.py install --host claude-code --all --dest /path/to/claude-plugin
 python3 scripts/install.py install --host codex --all --dest /path/to/codex-orch
 python3 scripts/install.py install --host opencode --all --dest /path/to/opencode-orch
@@ -52,20 +52,68 @@ python3 scripts/install.py install --host hermes --all --dest /path/to/hermes-or
 python3 scripts/install.py doctor
 ```
 
-### 统一控制器（`core/orchctl.py`）
+### 在外部项目中完成一次交付
+
+在你的项目根目录运行以下命令。将 `ORCHCTL` 设为已安装控制器的绝对路径。示例使用 pytest，并假设项目已有 `tests/unit/test_target.py` 和 `src/target.py`。请按项目调整这两个路径，并在进入执行阶段前确认计划。
 
 ```bash
-python3 core/orchctl.py route --prompt "排查工作线程池偶现死锁与竞态问题"
-python3 core/orchctl.py config show
-python3 core/orchctl.py config ui
-python3 core/orchctl.py config set --scope global --planner <planner-model>:high --executor <executor-model>:medium
-python3 core/orchctl.py init --mode orch-loop --lock-test tests/unit/test_target.py --allow-write src/target.py
-python3 core/orchctl.py phase --to EXECUTING --reason "计划已确认"
-python3 core/orchctl.py verify -- pytest tests/ -v
-python3 core/orchctl.py close --status COMPLETED --reason "已验证通过"
+ORCHCTL="/path/to/plugin-dir/core/orchctl.py"
+python3 "$ORCHCTL" init --mode orch-loop --lock-test tests/unit/test_target.py --allow-write src/target.py
 ```
 
-在对话框中也可以直接通过 `/orch-suite:orchestrator config` 动态读取当前宿主可用模型并选择规划/执行模型与思考强度（支持 `config set planner=<planner-model>:high executor=<executor-model>:low`），或单次运行传参覆盖（如 `/orch-suite:orchestrator <planner-model>:high <executor-model>:low <任务>`）。内置采用厂商中立默认值（规划 `inherit/high`、执行 `inherit/medium`），优先级为：`单次传参 > 项目级 .orch/config.json > 全局 ~/.orch-suite/config.json > 默认值`。
+把下面的示例保存为项目根目录的 `plan.json`。将 `<run-id>` 替换为 `init` 输出的编号，填入当前时间，并按任务调整计划。
+
+```json
+{
+  "schema_version": "1.0.0",
+  "plan_id": "fix-target",
+  "run_id": "<run-id>",
+  "goal": "Fix target behavior",
+  "created_at": "2026-12-05T00:00:00Z",
+  "scope": {
+    "allowed_files": ["src/target.py"],
+    "forbidden_files": [],
+    "locked_tests": ["tests/unit/test_target.py"]
+  },
+  "steps": [
+    {"id": "1", "title": "Fix target", "files": ["src/target.py"], "changes": "Fix the reported defect", "verification": "Run pytest"}
+  ],
+  "verification_commands": [
+    {"command": "python3 -m pytest tests/ -v", "expected_exit_code": 0, "required": true}
+  ],
+  "replan_conditions": [],
+  "negative_constraints": []
+}
+```
+
+```bash
+python3 "$ORCHCTL" scope --plan-path plan.json
+python3 "$ORCHCTL" phase --to EXECUTING --reason "计划已确认"
+```
+
+按计划修改 `src/target.py`。
+
+```bash
+python3 "$ORCHCTL" phase --to REVIEWING --reason "实现完成，进入评审"
+python3 "$ORCHCTL" verify -- python3 -m pytest tests/ -v
+python3 "$ORCHCTL" audit-tests
+```
+
+验证命令和锁定测试审计均通过后，再运行关闭命令。
+
+```bash
+python3 "$ORCHCTL" close --status COMPLETED --reason "已验证通过"
+```
+
+可用 `python3 "$ORCHCTL" config show` 或 `python3 "$ORCHCTL" config ui` 查看或修改模型设置。
+
+在对话框中也可以直接通过 `/orch-suite:orchestrator config` 动态读取当前宿主可用模型并选择规划/执行模型与思考强度（支持 `config set planner=<planner-model>:high executor=<executor-model>:low`），或单次运行传参覆盖（如 `/orch-suite:orchestrator <planner-model>:high <executor-model>:low <任务>`）。内置采用厂商中立默认值（规划 `inherit/high`、执行 `inherit/medium`），优先级为：`单次传参 > 项目级 .orch-suite.json > 全局 ~/.orch-suite/config.json > 默认值`。
+
+执行中需要调整范围时，先走重规划。验证后若计划或代码有变更，须重新运行必测项。旧的在途任务若没有冻结计划，请先重规划并登记计划。临时诊断可用 `verify --adhoc -- <command>`。
+
+共享配置缺省时，会继续读取旧的 `.orch/config.json`。
+
+验证命令还依赖本地配置或测试数据时，在计划中加上 `verification_inputs`。列表中的工作树相对文件、目录和通配符必须能匹配，目录会递归收集。计划可写文件也参与指纹检查，包括被 Git 忽略的文件。运行 `python3 "$ORCHCTL" version` 可查看版本、构建指纹和实际安装路径。
 
 ## 验证与合规检查
 

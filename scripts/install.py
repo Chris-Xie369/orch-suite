@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -16,6 +17,10 @@ from typing import Any, Dict, List, Optional
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
+
+from core import build_info
+from core.ledger import _orch_lock
+from core.manifests import dump_json, hooks_for
 
 SUPPORTED_INSTALL_HOSTS = (
     "antigravity",
@@ -107,66 +112,63 @@ def install_bundle(
     for skill_name in skills:
         _copy_tree(REPO_ROOT / "skills" / skill_name, dest / "skills" / skill_name, dry_run, copied)
 
+    python = "python" if os.name == "nt" else "python3"
+    def quote(path: Path) -> str:
+        return subprocess.list2cmdline([str(path)]) if os.name == "nt" else shlex.quote(str(path))
+
+    def write_config(relative: str, config: Dict[str, Any]) -> None:
+        path = dest / relative
+        if str(path) not in copied:
+            copied.append(str(path))
+        if not dry_run:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(dump_json(config), encoding="utf-8")
+
+    def read_config(relative: str) -> Dict[str, Any]:
+        return json.loads((REPO_ROOT / relative).read_text(encoding="utf-8"))
+
     if host in ("antigravity", "all"):
-        for fname in ("plugin.json", "hooks.json"):
-            _copy_tree(REPO_ROOT / fname, dest / fname, dry_run, copied)
-        _copy_tree(REPO_ROOT / "rules", dest / "rules", dry_run, copied)
+        manifest = read_config("plugin.json")
+        if host == "antigravity" and not skills:
+            manifest["description"] = "Cross-host agent delivery ledger, verification and lifecycle hooks."
+            manifest.pop("suggestedPrompts", None)
+        write_config("plugin.json", manifest)
+        write_config("hooks.json", hooks_for("antigravity", python=python))
+        if skills:
+            _copy_tree(REPO_ROOT / "rules", dest / "rules", dry_run, copied)
         _copy_tree(REPO_ROOT / "assets", dest / "assets", dry_run, copied)
 
     if host == "claude-code":
         cc_root = REPO_ROOT / "adapters" / "claude-code"
         _copy_tree(cc_root / "agents", dest / "agents", dry_run, copied)
         _copy_tree(cc_root / "README.md", dest / "README.md", dry_run, copied)
-
-        cc_manifest = json.loads((cc_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        cc_manifest["skills"] = "./skills"
-        manifest_dest = dest / ".claude-plugin" / "plugin.json"
-        copied.append(str(manifest_dest))
-        if not dry_run:
-            manifest_dest.parent.mkdir(parents=True, exist_ok=True)
-            manifest_dest.write_text(json.dumps(cc_manifest, indent=2) + "\n", encoding="utf-8")
-
-        hooks_text = (cc_root / "hooks" / "hooks.json").read_text(encoding="utf-8")
-        hooks_text = hooks_text.replace("${CLAUDE_PLUGIN_ROOT}/../../core/guard.py", "${CLAUDE_PLUGIN_ROOT}/core/guard.py")
-        hooks_dest = dest / "hooks" / "hooks.json"
-        copied.append(str(hooks_dest))
-        if not dry_run:
-            hooks_dest.parent.mkdir(parents=True, exist_ok=True)
-            hooks_dest.write_text(hooks_text, encoding="utf-8")
-
+        manifest = read_config("adapters/claude-code/.claude-plugin/plugin.json")
+        manifest["skills"] = "./skills"
+        write_config(".claude-plugin/plugin.json", manifest)
+        write_config("hooks/hooks.json", hooks_for("claude-code", '"${CLAUDE_PLUGIN_ROOT}/core/guard.py"', python))
     elif host in ("codex", "opencode", "hermes"):
         _copy_tree(REPO_ROOT / "adapters" / host, dest, dry_run, copied)
         _copy_tree(REPO_ROOT / "rules", dest / "rules", dry_run, copied)
-        if not dry_run:
-            guard_abs = (dest / "core" / "guard.py").as_posix()
-            mcp_abs = (dest / "core" / "mcp_bridge.py").as_posix()
-            ctl_abs = (dest / "core" / "orchctl.py").as_posix()
-            for cfg_name in ("hooks.json", "config.json", "opencode.json"):
-                cfg_path = dest / cfg_name
-                if cfg_path.is_file():
-                    text = cfg_path.read_text(encoding="utf-8")
-                    text = text.replace("core/guard.py", guard_abs)
-                    text = text.replace("core/mcp_bridge.py", mcp_abs)
-                    text = text.replace("core/orchctl.py", ctl_abs)
-                    text = text.replace("../../skills/", "./skills/")
-                    text = text.replace("../../rules/", "./rules/")
-                    cfg_path.write_text(text, encoding="utf-8")
-
+        if host in ("codex", "hermes"):
+            write_config("hooks.json", hooks_for(host, quote(dest / "core/guard.py"), python))
+        if host == "opencode":
+            config = read_config("adapters/opencode/opencode.json")
+            config["instructions"] = [str(dest / "AGENTS.md"), str(dest / "rules/AGENTS.md")] + [
+                str(dest / "skills" / skill / "SKILL.md") for skill in skills
+            ]
+            config["plugin"] = [(dest / "plugins/orch-guard.js").as_uri()]
+            config["mcp"]["orch-suite-bridge"]["command"] = [python, str(dest / "core/mcp_bridge.py")]
+            write_config("opencode.json", config)
+        elif host == "hermes":
+            config = read_config("adapters/hermes/config.json")
+            config["skills_dir"] = str(dest / "skills")
+            config["rules_file"] = str(dest / "rules/AGENTS.md")
+            config["guard_command"] = "{} {} --host hermes".format(python, quote(dest / "core/guard.py"))
+            config["ctl_command"] = "{} {}".format(python, quote(dest / "core/orchctl.py"))
+            config["mcp_bridge"]["command"] = [python, str(dest / "core/mcp_bridge.py")]
+            write_config("config.json", config)
     elif host == "all":
         _copy_tree(REPO_ROOT / "adapters", dest / "adapters", dry_run, copied)
-
-    if os.name == "nt" and not dry_run:
-        for cfg_rel in (
-            "hooks.json",
-            "config.json",
-            "opencode.json",
-            "hooks/hooks.json",
-        ):
-            cfg_path = dest / cfg_rel
-            if cfg_path.is_file():
-                text = cfg_path.read_text(encoding="utf-8")
-                text = text.replace('"python3 ', '"python ').replace('["python3",', '["python",')
-                cfg_path.write_text(text, encoding="utf-8")
 
     return {
         "host": host,
@@ -176,6 +178,53 @@ def install_bundle(
         "files_count": len(copied),
         "files": copied,
     }
+
+
+def _existing_antigravity_install(dest: Path) -> bool:
+    if not dest.exists():
+        return False
+    if not dest.is_dir():
+        raise ValueError("Antigravity installation destination is not a directory.")
+    if any(dest.iterdir()):
+        manifest = dest / "plugin.json"
+        installed = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else None
+        if not isinstance(installed, dict) or installed.get("name") != "orch-suite":
+            raise ValueError("Choose an empty directory or an existing OrchLedger installation (plugin ID orch-suite).")
+    return True
+
+
+def install_antigravity(skills: List[str], dest: Path, dry_run: bool) -> Dict[str, Any]:
+    """Stage the new bundle and retain the previous installation outside plugin discovery."""
+    if dest.is_symlink():
+        raise ValueError("Use the actual Antigravity installation directory instead of a symlink.")
+    dest = dest.resolve()
+    summary = install_bundle("antigravity", skills, dest, dry_run=True)
+    summary.update(bundle="full" if skills else "ledger", dry_run=dry_run)
+    if dry_run:
+        summary["replaces_existing"] = _existing_antigravity_install(dest)
+        return summary
+
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    parent = dest.parent.parent if dest.parent.name == "plugins" else dest.parent
+    backups = parent / ".orch-suite-backups"
+    with _orch_lock(backups):
+        summary["replaces_existing"] = _existing_antigravity_install(dest)
+        backup = None
+        with tempfile.TemporaryDirectory(prefix=".orch-suite-install-", dir=backups) as temp:
+            staged = Path(temp) / "bundle"
+            install_bundle("antigravity", skills, staged)
+            if summary["replaces_existing"]:
+                backup = Path(tempfile.mkdtemp(prefix="previous-", dir=backups)) / dest.name
+                dest.rename(backup)
+            try:
+                staged.rename(dest)
+            except OSError:
+                if backup is not None:
+                    backup.rename(dest)
+                raise
+        summary["build"] = build_info(dest)
+        summary["backup"] = str(backup) if backup is not None else None
+    return summary
 
 
 def _probe_hook(host: str, event: str, cwd: Path) -> Dict[str, Any]:
@@ -212,29 +261,33 @@ def _probe_hook(host: str, event: str, cwd: Path) -> Dict[str, Any]:
     except Exception as exc:
         return {"ok": False, "detail": "invalid JSON: {0}".format(exc)}
 
-    if not isinstance(parsed, dict) or parsed == {}:
-        return {"ok": False, "detail": "empty {} output"}
+    if not isinstance(parsed, dict):
+        return {"ok": False, "detail": "non-object JSON output"}
 
-    if host == "antigravity" and parsed.get("decision") != "allow":
-        return {"ok": False, "detail": "unexpected antigravity output: {0}".format(parsed)}
-    if host == "claude-code":
-        if raw_event == "PreToolUse" and parsed.get("hookSpecificOutput", {}).get("permissionDecision") != "allow":
-            return {"ok": False, "detail": "unexpected claude-code output: {0}".format(parsed)}
-        if raw_event != "PreToolUse" and parsed.get("continue") is not True:
-            return {"ok": False, "detail": "unexpected claude-code output: {0}".format(parsed)}
-    if host == "codex" and parsed.get("decision") != "approve":
-        return {"ok": False, "detail": "unexpected codex output: {0}".format(parsed)}
-    if host == "hermes" and parsed.get("action") != "allow":
-        return {"ok": False, "detail": "unexpected hermes output: {0}".format(parsed)}
+    if host == "antigravity":
+        expected = {
+            "PreToolUse": {"decision": "allow"},
+            "PostToolUse": {},
+            "PreInvocation": {},
+            "Stop": {"decision": "allow"},
+        }
+        if parsed != expected[raw_event]:
+            return {"ok": False, "detail": "unexpected antigravity {0} output: {1}".format(raw_event, parsed)}
+    elif host in ("claude-code", "codex"):
+        if parsed != {}:
+            return {"ok": False, "detail": "expected neutral {{}} defer output for {0}, got: {1}".format(host, parsed)}
+    elif host == "hermes":
+        if parsed.get("action") != "defer" or parsed.get("fail_closed") is not True:
+            return {"ok": False, "detail": "unexpected hermes output: {0}".format(parsed)}
 
     return {"ok": True, "output": parsed}
 
 
 def run_doctor() -> Dict[str, Any]:
-    """Run environment, validator, SQLite WAL, and 4-host live hook health checks."""
+    """Run environment, validator, SQLite WAL, and 4-host hook protocol health checks."""
     checks: List[Dict[str, Any]] = []
 
-    py_ok = sys.version_info >= (3, 8)
+    py_ok = sys.version_info >= (3, 9)
     checks.append(
         {
             "name": "python_version",
@@ -295,7 +348,7 @@ def run_doctor() -> Dict[str, Any]:
                     probe_failures.append("{0}/{1}: {2}".format(host, event, res["detail"]))
         checks.append(
             {
-                "name": "four_host_live_hook_probes",
+                "name": "four_host_hook_protocol_probes",
                 "ok": len(probe_failures) == 0,
                 "detail": "{0} probes passed".format(probe_count)
                 if not probe_failures
@@ -304,16 +357,17 @@ def run_doctor() -> Dict[str, Any]:
         )
 
     all_ok = all(item["ok"] for item in checks)
-    return {"ok": all_ok, "checks": checks}
+    return {"ok": all_ok, "checks": checks, "build": build_info()}
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="orch-suite cross-platform installer and doctor")
+    parser = argparse.ArgumentParser(description="OrchLedger cross-platform installer and doctor")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_inst = sub.add_parser("install", help="Install orch-suite bundle or selected skills")
+    p_inst = sub.add_parser("install", help="Install an OrchLedger bundle or selected skills")
     p_inst.add_argument("--host", default="antigravity", choices=list(SUPPORTED_INSTALL_HOSTS))
-    p_inst.add_argument("--skills", default="all", help="Comma-separated skill names or 'all'")
+    p_inst.add_argument("--skills", help="Comma-separated skill names or 'all'")
+    p_inst.add_argument("--bundle", choices=["ledger", "full"], help="Antigravity defaults to ledger")
     p_inst.add_argument("--all", action="store_true", help="Install all skills")
     p_inst.add_argument("--dest", default=None, help="Target installation directory")
     p_inst.add_argument("--dry-run", action="store_true", help="Preview installation without writing")
@@ -324,10 +378,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "install":
-        skills_spec = "all" if args.all else args.skills
-        selected = _resolve_selected_skills(skills_spec)
+        if args.bundle == "ledger" and (args.host != "antigravity" or args.all or args.skills):
+            parser.error("--bundle ledger is Antigravity-only and takes no skill selection")
+        ledger_only = args.host == "antigravity" and not (args.bundle == "full" or args.skills or args.all)
+        selected = [] if ledger_only else _resolve_selected_skills("all" if args.all else args.skills or "all")
         dest_path = Path(args.dest) if args.dest else _default_dest(args.host)
-        summary = install_bundle(args.host, selected, dest_path, dry_run=args.dry_run)
+        try:
+            if args.host == "antigravity":
+                summary = install_antigravity(selected, dest_path, args.dry_run)
+            else:
+                summary = install_bundle(args.host, selected, dest_path, dry_run=args.dry_run)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
         sys.stdout.write(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
         return 0
 
@@ -336,6 +398,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.json:
             sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
         else:
+            build = report["build"]
+            print("{name} {version} {build_id} ({install_path})".format(**build))
             for item in report["checks"]:
                 tag = "[PASS]" if item["ok"] else "[FAIL]"
                 print("{0} {1}: {2}".format(tag, item["name"], item["detail"]))

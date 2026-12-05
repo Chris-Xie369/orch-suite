@@ -1,4 +1,4 @@
-# Specification Compliance Rules (`orch-suite`)
+# Specification Compliance Rules (OrchLedger)
 
 All contributions and generated artifacts in this repository MUST obey these non-negotiable constraints:
 

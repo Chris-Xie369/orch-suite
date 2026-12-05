@@ -11,7 +11,8 @@ from typing import Any, Dict, List
 
 import pytest
 
-from core import config
+from conftest import stage_plan
+from core import config, ledger
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
@@ -153,7 +154,7 @@ def test_orchctl_config_and_init_cli(tmp_path: Path) -> None:
         cfg_home,
     )
     assert res_set_p.returncode == 0, res_set_p.stdout + res_set_p.stderr
-    assert (ws / ".orch" / "config.json").is_file()
+    assert (ws / ".orch-suite.json").is_file()
 
     # Init with single-run executor override records model_config in state.json & status
     res_init = _run_orchctl(
@@ -188,9 +189,14 @@ def test_orchctl_config_and_init_cli(tmp_path: Path) -> None:
     assert reset_data["resolved"]["planner"]["model"] == "inherit"
     assert reset_data["resolved"]["planner"]["effort"] == "high"
     assert not (cfg_home / "config.json").exists()
-    assert not (ws / ".orch" / "config.json").exists()
+    assert not (ws / ".orch-suite.json").exists()
 
     # Init without flags after closing previous run stays backward-compatible
+    argv = [sys.executable, "-c", "print('verified')"]
+    stage_plan(ledger.load_active_run(str(ws)), argv)
+    _run_orchctl(["--workspace", str(ws), "phase", "--to", "EXECUTING", "--run-id", "cfg-run-1"], cfg_home)
+    _run_orchctl(["--workspace", str(ws), "phase", "--to", "REVIEWING", "--run-id", "cfg-run-1"], cfg_home)
+    _run_orchctl(["--workspace", str(ws), "verify", "--", *argv], cfg_home)
     _run_orchctl(["--workspace", str(ws), "close", "--run-id", "cfg-run-1"], cfg_home)
     res_init_default = _run_orchctl(
         ["--workspace", str(ws), "init", "--mode", "orch-loop", "--run-id", "cfg-run-2"],
@@ -366,3 +372,12 @@ def test_discover_host_models_and_symmetric_wizard(tmp_path: Path) -> None:
 
 
 
+
+
+def test_legacy_project_config_remains_active_until_shared_config_exists(tmp_path: Path) -> None:
+    legacy = tmp_path / ".orch" / "config.json"
+    legacy.parent.mkdir()
+    legacy.write_text('{"roles":{"planner":{"model":"legacy-model"}}}', encoding="utf-8")
+    assert config.resolve_config(str(tmp_path), home=tmp_path)["planner"]["model"] == "legacy-model"
+    (tmp_path / ".orch-suite.json").write_text('{"roles":{"planner":{"model":"shared-model"}}}', encoding="utf-8")
+    assert config.resolve_config(str(tmp_path), home=tmp_path)["planner"]["model"] == "shared-model"
