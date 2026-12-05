@@ -36,7 +36,7 @@ python3 scripts/install.py install --host antigravity --bundle full
 Claude Code 用户可通过项目市场安装 OrchLedger（插件 ID 为 `orch-suite`），也可用同一安装器。其他宿主使用对应的 `--host`。
 
 ```text
-/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+/plugin install orch-suite --marketplace Chris-Xie369/orchledger
 ```
 
 ```bash

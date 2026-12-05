@@ -36,7 +36,7 @@ The first command installs the ledger. The second explicitly selects the full sk
 Claude Code users can install from the project marketplace or use the installer. For other hosts, select the matching `--host`.
 
 ```text
-/plugin install orch-suite --marketplace Chris-Xie369/orch-suite
+/plugin install orch-suite --marketplace Chris-Xie369/orchledger
 ```
 
 ```bash
